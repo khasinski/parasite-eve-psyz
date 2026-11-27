@@ -3,4 +3,6 @@ RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-g
     build-essential cmake ninja-build python3 pkg-config ca-certificates \
     libsdl2-dev libxtst-dev mesa-vulkan-drivers libgl1-mesa-dri libegl1 \
  && rm -rf /var/lib/apt/lists/*
+# Keep llvmpipe worker allocations within the 32-bit process address space.
+ENV LP_NUM_THREADS=1
 ENTRYPOINT ["linux32"]
