@@ -189,6 +189,7 @@ set(PSYZ_SOURCES
     src/psyz/libsnd.c
     src/psyz/libsn.c
     src/psyz/libpress.c
+    src/psyz/bs_vlc.c
     ../decomp/src/libpress/libpress.c
 )
 

@@ -123,6 +123,8 @@ void Psyz_GteLdv3(SVECTOR* v0, SVECTOR* v1, SVECTOR* v2);
 void Psyz_GteLdv01c(SVECTOR* v);
 void Psyz_GteLdv3c(SVECTOR* v);
 void Psyz_GteStsxy(unsigned int* out);
+/** Stores SXY FIFO slot 0-2 at dst and records its geometry-correction vertex */
+void Psyz_GteStsxyPgxp(int slot, void* dst);
 void Psyz_GteStsxy3(unsigned int* out0, unsigned int* out1, unsigned int* out2);
 void Psyz_GteStsxy01c(unsigned int* out);
 void Psyz_GteStsxy3Gt3(void* polyGt3);

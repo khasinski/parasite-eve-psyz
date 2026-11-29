@@ -268,7 +268,16 @@ u_long MDEC_status(void) {
     return status | (mdec.cursor == mdec.length ? 0x80000000u : 0x28000000u);
 }
 
+int Psyz_BsVlc(const void* bs, void* out); /* bs_vlc.c */
+
+/* The whole frame is decoded in one call (no DecDCTvlcSize suspension): 0 when done. */
 int DecDCTvlc(u_long* bs, u_long* buf) {
-    NOT_IMPLEMENTED;
-    return -1;
+    if (!bs || !buf)
+        return 0;
+    if (Psyz_BsVlc(bs, buf) < 0) {
+        const u16* h = (const u16*)bs;
+        WARNF("DecDCTvlc: not a BS frame (%04X %04X %04X %04X)", h[0], h[1], h[2], h[3]);
+        return -1;
+    }
+    return 0;
 }

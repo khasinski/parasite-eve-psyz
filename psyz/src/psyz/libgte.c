@@ -2803,6 +2803,24 @@ VECTOR* OuterProduct12(VECTOR* v0, VECTOR* v1, VECTOR* v2) {
 
 void Psyz_GteStsxy(unsigned int* out) { *out = pack_xy(SXP, SYP); }
 
+/* Stores screen XY FIFO slot 0-2 at dst (any alignment) and, with geometry
+ * correction active, records the slot's precise vertex for that address, as
+ * the PsyZ libgte projections do. For games whose GTE inline macros store
+ * through their own code (the Resident Evil 2 PC port's gte_inline.c). */
+void Psyz_GteStsxyPgxp(int slot, void* dst) {
+    unsigned int sxy = slot == 0   ? pack_xy(SX0, SY0)
+                       : slot == 1 ? pack_xy(SX1, SY1)
+                                   : pack_xy(SX2, SY2);
+    memcpy(dst, &sxy, sizeof(sxy));
+    if (!pgxp_active || slot < 0 || slot > 2) {
+        return;
+    }
+    PgxpSxyEntry entry = pgxp_fifo[slot];
+    if (entry.gen == pgxp_frame_gen && entry.sxy == sxy) {
+        PgxpStoreAddr(dst, entry);
+    }
+}
+
 void Psyz_GteStsxy3(
     unsigned int* out0, unsigned int* out1, unsigned int* out2) {
     *out0 = pack_xy(SX0, SY0);
