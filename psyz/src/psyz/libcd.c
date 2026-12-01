@@ -424,6 +424,8 @@ void Psyz_CdSetReadCB(PsyzCdReadCB cb) { disk_read_cb = cb; }
     (SECTOR_SIZE * BUFFER_SECTORS / (N_CHANNELS * SAMPLE_SIZE))
 static FILE* track_file;
 static const TrackEntry* track_file_track;
+// Next absolute sector at this shared handle's cursor, or -1 when unknown.
+static int track_next_raw_sector = -1;
 
 static void close_track_file(void) {
     if (track_file) {
@@ -431,6 +433,7 @@ static void close_track_file(void) {
         track_file = NULL;
     }
     track_file_track = NULL;
+    track_next_raw_sector = -1;
 }
 static s16 cd_buf[CD_BUF_FRAMES * N_CHANNELS];
 static size_t cd_buf_pos = 0;   // current read position (in frames)
@@ -458,6 +461,7 @@ static size_t cdda_pull_samples(short* buf, size_t max_frames) {
     while (written < max_frames) {
         // Refill file read buffer if consumed
         if (cd_buf_pos >= cd_buf_count) {
+            track_next_raw_sector = -1;
             size_t nRead = fread(cd_buf, 1, sizeof(cd_buf), track_file);
             if (nRead > 0) {
                 cd_buf_count = (int)(nRead / (N_CHANNELS * SAMPLE_SIZE));
@@ -833,6 +837,7 @@ static int open_track_at_cd_pos(void) {
            sector_offset);
     track_file = file;
     track_file_track = track;
+    track_next_raw_sector = sector;
     Psyz_AudioUnlock();
     return 0;
 }
@@ -856,9 +861,13 @@ static int read_raw_sector(int sector, u_char* out) {
     long offset =
         (long)(sector - track->abs_sector + track->start_sector) * SECTOR_SIZE;
     int result = -1;
-    if (fseek(track_file, offset, SEEK_SET) == 0 &&
+    if ((track_next_raw_sector == sector ||
+         fseek(track_file, offset, SEEK_SET) == 0) &&
         fread(out, 1, SECTOR_SIZE, track_file) == SECTOR_SIZE) {
+        track_next_raw_sector = sector < INT_MAX ? sector + 1 : -1;
         result = 0;
+    } else {
+        track_next_raw_sector = -1;
     }
     Psyz_AudioUnlock();
     return result;
@@ -1315,6 +1324,7 @@ int CdRead(int sectors, u_long* buf, int mode) {
 
     long sector = CdPosToInt(&CD_pos);
     Psyz_AudioLock();
+    track_next_raw_sector = -1;
     for (int i = 0; i < sectors; i++) {
         if (fseek(track_file, (sector + i) * SECTOR_SIZE, SEEK_SET) != 0) {
             break;
@@ -1428,5 +1438,6 @@ static int state_cd_bindings(void){return Psyz_StateAudioOwned()&&Psyz_StateKern
 int Psyz_StateCdCapture(unsigned char *out,size_t bytes){if(!out||bytes!=79584||!Psyz_StateAudioOwned()||!Psyz_StateKernelOwned()||data_read_active)return 0;if(!state_cd_bound){state_cd_sync=CD_cbsync;state_cd_ready=CD_cbready;state_cd_reader=disk_read_cb;state_cd_bound=1;}if(!state_cd_bindings())return 0;uint32_t track=0;if(track_file){for(int i=0;i<g_track_count;i++)if(track_file_track==&g_tracks[i])track=i+1;if(!track)return 0;}long pos=track_file?ftell(track_file):0;if(pos<0)return 0;memcpy(out,"PECD001!",8);state_cd_put(out+8,(uint32_t)state_cd_generation);state_cd_put(out+12,(uint32_t)(state_cd_generation>>32));state_cd_put(out+16,track);state_cd_put(out+20,(uint32_t)(uint64_t)pos);state_cd_put(out+24,(uint32_t)((uint64_t)pos>>32));state_cd_put(out+28,g_track_count);return state_cd_walk(0,out,0);}
 int Psyz_StateCdValidate(const unsigned char *in,size_t bytes){if(!in||bytes!=79584||memcmp(in,"PECD001!",8)||!state_cd_bindings())return 0;uint64_t generation=(uint64_t)state_cd_get(in+8)|((uint64_t)state_cd_get(in+12)<<32),pos=(uint64_t)state_cd_get(in+20)|((uint64_t)state_cd_get(in+24)<<32);uint32_t track=state_cd_get(in+16);if(generation!=state_cd_generation||state_cd_get(in+28)!=(uint32_t)g_track_count||track>(uint32_t)g_track_count||pos>LONG_MAX||(!track&&pos)||data_read_active)return 0;if(track&&!g_tracks[track-1].is_valid)return 0;if(state_cd_get(in+76)||state_cd_get(in+96)>state_cd_get(in+100)||state_cd_get(in+136)>state_cd_get(in+132)||state_cd_get(in+156)>0x20000u||state_cd_get(in+168)>XA_MAX_SECTOR_GAP)return 0;return state_cd_walk(in,0,0);}
 int Psyz_StateCdRestore(const unsigned char *in,size_t bytes){if(!Psyz_StateCdValidate(in,bytes))return 0;uint32_t track=state_cd_get(in+16);uint64_t pos=(uint64_t)state_cd_get(in+20)|((uint64_t)state_cd_get(in+24)<<32);FILE *next=0;if(track){next=fopen(g_tracks[track-1].file_path,"rb");if(!next)return 0;if(fseek(next,(long)pos,SEEK_SET)){fclose(next);return 0;}}/* New validated handle exists before old one is released. */
+track_next_raw_sector = -1;
 FILE *previous=track_file;track_file=next;track_file_track=track?&g_tracks[track-1]:0;if(previous)fclose(previous);return state_cd_walk(in,0,1);}
 #endif
