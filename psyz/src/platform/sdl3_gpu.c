@@ -90,6 +90,8 @@ static SDL_GPUTexture* blend_sample = NULL;
 static SDL_GPUTexture* scaled_blend_sample = NULL;
 static SDL_GPUSampler* vram_sampler = NULL;
 static SDL_GPUTexture* scaled_vram_render = NULL;
+static SDL_GPUTexture* menu_snapshot;
+static unsigned menu_scale;
 /* Physical raster scale; public resolution excludes the SSAA factor. */
 static unsigned internal_res = 1;
 static bool antialiasing, set_antialiasing;
@@ -284,6 +286,8 @@ static unsigned sprite_atlas_cells;
 #define HD_ATLAS_HEIGHT (HD_ATLAS_ROWS*136u)
 static unsigned next_sprite_cell;
 static bool next_sprite_extension;
+static bool next_sprite_movie;
+static bool next_reflection_tile;
 static bool sprite_atlases_enabled=true;
 static SDL_GPUSampler *sprite_atlas_sampler;
 
@@ -614,7 +618,10 @@ int Psyz_GpuLoadSpriteAtlas(uint64_t key, const char *filename) {
 
 void Psyz_GpuSelectSpriteAtlas(uint64_t key, unsigned cell) {
     next_sprite_atlas=NULL;
-    next_sprite_extension=(cell&0x800000u)!=0;cell&=0x7fffffu;
+    next_sprite_extension=(cell&0x800000u)!=0;next_sprite_movie=next_sprite_extension && (cell&0x400000u);
+    if(next_sprite_movie)cell&=~0x400000u;
+    next_reflection_tile=(cell&0x200000u)!=0;
+    cell&=0x5fffffu;
     if (UseSoftwareBackend()) return;
     for (unsigned i=0;i<sprite_atlas_count;++i) {
         SpriteAtlas *atlas=&sprite_atlases[i];
@@ -1222,6 +1229,7 @@ static void ReleaseTransientDisplayTextures(void) {
 static bool CreateScaledVramTarget(unsigned n) {
     /* Settings changes can otherwise leave several generations resident on
      * a small/shared GPU. Finish the old work before allocating a new pair. */
+    if (menu_snapshot) { SDL_ReleaseGPUTexture(device, menu_snapshot); menu_snapshot = NULL; }
     ReleaseTransientDisplayTextures();
     if (!SubmitCmdAndWait() || !SDL_WaitForGPUIdle(device))
         return false;
@@ -1329,7 +1337,8 @@ static void ApplyPendingInternalRes(void) {
             }
         }
     } else if (!want_scaled && scaled_vram_render) {
-        ReleaseTransientDisplayTextures();
+        if (menu_snapshot) { SDL_ReleaseGPUTexture(device, menu_snapshot); menu_snapshot = NULL; }
+    ReleaseTransientDisplayTextures();
         SDL_ReleaseGPUTexture(device, scaled_vram_render);
         scaled_vram_render = NULL;
         if (scaled_blend_sample) {
@@ -1794,7 +1803,7 @@ static void PlatformBackend_Present(void) {
                     game_aspect > 0.0f) {
                     const float w = (float)display_size.x, centre = w * 0.5f;
                     const float buffer_half = centre / WS_SQUEEZE;
-                    const float half = WidescreenViewHalf(game_aspect);
+                    float half = WidescreenViewHalf(game_aspect);
                     int picture = -1;
                     for (int i = 0; i < 2; ++i) {
                         if (ws_picture[i].y == (interp_present_mid?interp_next_y:display_area.y))
@@ -1825,6 +1834,12 @@ static void PlatformBackend_Present(void) {
                         right = SDL_min(
                             right, (interp_present_mid?ws_mid_right[picture]:(float)ws_picture[picture].right) + ends_x);
                     }
+                    /* For a fully covered static picture, present the fractional
+                     * edges as well. Camera selection still uses whole game pixels. */
+                    const float exact_half = SDL_min(w * (16.0f / 9.0f) / game_aspect * 0.5f, buffer_half);
+                    if (picture >= 0 && !ws_picture[picture].field &&
+                        left <= centre + shift - exact_half && right >= centre + shift + exact_half)
+                        half = exact_half;
                     const float view_l = centre + (float)shift - half;
                     const float view_r = centre + (float)shift + half;
                     const float shown_l = SDL_max(view_l, left);
@@ -1842,9 +1857,10 @@ static void PlatformBackend_Present(void) {
                         2.0f * half * WS_SQUEEZE / w * (float)src.w;
                     const Uint32 kx = (Uint32)SDL_max(
                         1.0f, SDL_ceilf((float)dst.w / view_w - 0.001f));
-                    const Uint32 ky =
-                        src.h > 2 ? ((Uint32)dst.h + src.h - 3) / (src.h - 2)
-                                  : 1;
+                    /* Only a subpixel-scrolled field needs spare edge rows. */
+                    const Uint32 margin = picture >= 0 && ws_picture[picture].field && src.h > 2 ? 1u : 0u;
+                    const Uint32 view_h = src.h - 2 * margin;
+                    const Uint32 ky = ((Uint32)dst.h + view_h - 1) / view_h;
                     const int dx0 =
                         dst.x + (int)SDL_lroundf((shown_l - view_l) /
                                                  (2.0f * half) * (float)dst.w);
@@ -1863,8 +1879,8 @@ static void PlatformBackend_Present(void) {
                      * show the room up to half a pixel up or down */
                     const float sy = rest_y * (float)n;
                     ws_view = true;
-                    src = PrescaleWidescreen(cmd, src, sx0, 1.0f - sy, sx1,
-                                             (float)src.h - 1.0f - sy, kx, ky);
+                    src = PrescaleWidescreen(cmd, src, sx0, (float)margin - sy, sx1,
+                                             (float)(src.h - margin) - sy, kx, ky);
                 }
 
                 const SDL_GPUBlitInfo blit = {
@@ -1953,7 +1969,8 @@ static void QuitPlatform(void) {
         if (title_transfer) SDL_ReleaseGPUTransferBuffer(device,title_transfer);
         title_texture=NULL;title_transfer=NULL;title_uploaded=title_generation=0;
         title_texture_width=title_texture_height=0;
-        ReleaseTransientDisplayTextures();
+        if (menu_snapshot) { SDL_ReleaseGPUTexture(device, menu_snapshot); menu_snapshot = NULL; }
+    ReleaseTransientDisplayTextures();
         Psyz_GpuResetInterpolation();
         if (rgb24_display) {
             SDL_ReleaseGPUTexture(device, rgb24_display);
@@ -2132,6 +2149,34 @@ unsigned char* Psyz_VideoAllocVramDump(int* w, int* h) {
     *w = VRAM_W;
     *h = VRAM_H;
     return AllocRgb888Region(0, 0, VRAM_W, VRAM_H);
+}
+
+int Psyz_VideoCopyMenuFrame(int buffer_y, int restore) {
+    if (!scaled_vram_render || !device || (buffer_y != 0 && buffer_y != 272))
+        return 0;
+    unsigned n = internal_res;
+    Draw_FlushBuffer();
+    if (!restore && (!menu_snapshot || menu_scale != n)) {
+        if (menu_snapshot) SDL_ReleaseGPUTexture(device, menu_snapshot);
+        SDL_GPUTextureCreateInfo info = {
+            .type = SDL_GPU_TEXTURETYPE_2D, .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+            .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER, .width = 320*n, .height = 240*n,
+            .layer_count_or_depth = 1, .num_levels = 1,
+        };
+        menu_snapshot = SDL_CreateGPUTexture(device, &info);
+        menu_scale = n;
+    }
+    if (!menu_snapshot || menu_scale != n) return 0;
+    SDL_GPUCommandBuffer* cmd = AcquireCmd();
+    if (!cmd) return 0;
+    SDL_GPUCopyPass* pass = SDL_BeginGPUCopyPass(cmd);
+    if (!pass) return 0;
+    SDL_GPUTextureLocation field = {.texture = scaled_vram_render, .y = buffer_y*n};
+    SDL_GPUTextureLocation snapshot = {.texture = menu_snapshot};
+    SDL_CopyGPUTextureToTexture(pass, restore ? &snapshot : &field, restore ? &field : &snapshot,
+                                320*n, 240*n, 1, false);
+    SDL_EndGPUCopyPass(pass);
+    return 1;
 }
 
 unsigned char* Psyz_VideoAllocRenderedFrame(int* w, int* h) {
@@ -2703,8 +2748,13 @@ int Draw_PushPrim(u_long* packets, int max_len) {
     bool isTextured = (code & TEXTURED) != 0;
     bool isGouraud = (code & GOURAUD) != 0;
     SpriteAtlas *atlas=(isTile && isTextured && (code&~3)==0x7C) ? next_sprite_atlas : NULL;
+    bool water_strip=next_reflection_tile && next_sprite_extension && code==0x2d && max_len>=9;
+    unsigned water_row=water_strip ? (packets[2]>>8)&15 : 0;
+    SpriteAtlas* reflection_atlas=next_reflection_tile && ((code&~1)==0x2e || water_strip) ? next_sprite_atlas : NULL;
+    next_reflection_tile=false;
     unsigned atlas_cell=next_sprite_cell;
     bool atlas_extension=next_sprite_extension;
+    bool atlas_movie=next_sprite_movie;next_sprite_movie=false;
     next_sprite_atlas=NULL;next_sprite_extension=false;
     /* One shared atlas: selecting a replacement must not split PS1 batches. */
 
@@ -2785,6 +2835,17 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                 clut = -1;
                 tpage = cur_tpage | TPAGE_NOTEXTURE;
             }
+            if (reflection_atlas && sprite_atlases_enabled) {
+                unsigned cell=atlas_cell+reflection_atlas->first_cell;
+                int originX=vertex_cur[0].x-((vertex_cur[0].x+160)&15);
+                int originY=vertex_cur[0].y-((vertex_cur[0].y+120)&15);
+                if (water_strip) originY=vertex_cur[0].y-(int)water_row;
+                for (int i=0;i<nVertices;++i) {
+                    vertex_cur[i].hd_uv[0]=((cell%HD_ATLAS_COLUMNS)*68+2+4*(vertex_cur[i].x-originX))/(float)HD_ATLAS_WIDTH;
+                    vertex_cur[i].hd_uv[1]=((cell/HD_ATLAS_COLUMNS)*68+2+4*(vertex_cur[i].y-originY))/(float)HD_ATLAS_HEIGHT;
+                    vertex_cur[i].hd_uv[2]=water_strip ? 2 : 1;
+                }
+            }
             if (CanPolyDither(isGouraud, isTextured, isShadeTex)) {
                 tpage |= TPAGE_DITHER;
             }
@@ -2854,7 +2915,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
             }
             SetPolygonAttributes(vertex_cur);
             for (int i = 0; i < nVertices; ++i) {
-                SET_TC(&vertex_cur[i], tpage | TPAGE_POLYGON, clut);
+                SET_TC(&vertex_cur[i], water_strip ? tpage : tpage | TPAGE_POLYGON, clut);
             }
             Draw_EnqueueBuffer(nVertices, nIndices);
         } else {
@@ -3067,7 +3128,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
             for (int i=0;i<4;++i) {
                 vertex_cur[i].hd_uv[0]=(left+((i&1)?64.0f:0.0f))/width;
                 vertex_cur[i].hd_uv[1]=(top+((i&2)?64.0f:0.0f))/height;
-                vertex_cur[i].hd_uv[2]=atlas_extension?(widescreen&&sprite_atlases_enabled?2:3):(sprite_atlases_enabled?1:0);
+                vertex_cur[i].hd_uv[2]=atlas_extension?(widescreen&&sprite_atlases_enabled?(atlas_movie?4:2):3):(sprite_atlases_enabled?1:0);
             }
         }
         for (int i = 0; i < 4; ++i) {
@@ -3343,10 +3404,56 @@ void Draw_MoveImage(PS1_RECT* rect, unsigned int x, unsigned int y) {
                 copy, &bounce, &dst, (Uint32)copy_w, 1, 1, false);
         }
     }
+    // Water streaks move one picture scanline. Copy the already rendered
+    // presentation pixels so each reflection keeps its detail and position.
+    const bool picture_row = scaled_vram_render && scaled_blend_sample &&
+        !display_rgb24 && copy_h == 1 && src_x == dst_x && dst_y == src_y + 1 &&
+        src_x >= draw_area_start.x && src_x + copy_w - 1 <= draw_area_end.x &&
+        src_y >= draw_area_start.y && dst_y <= draw_area_end.y;
+    /* A door transition freezes the presented field into the opposite
+     * framebuffer. The enhanced and native images are separate render targets. */
+    const bool field_copy = scaled_vram_render && scaled_blend_sample && ws_display_only &&
+        !display_rgb24 && src_x==0 && dst_x==0 && copy_w==320 && copy_h==240 &&
+        ((src_y==0 && dst_y==272) || (src_y==272 && dst_y==0));
+    if (field_copy) {
+        SDL_GPUTexture *targets[]={scaled_vram_render,
+            interpolated_scale==internal_res ? interpolated_vram : NULL};
+        for (unsigned i=0;i<2;i++) {
+            if (!targets[i]) continue;
+            SDL_GPUTextureLocation from={.texture=targets[i],.y=src_y*internal_res};
+            SDL_GPUTextureLocation scratch={.texture=scaled_blend_sample};
+            SDL_GPUTextureLocation to={.texture=targets[i],.y=dst_y*internal_res};
+            SDL_CopyGPUTextureToTexture(copy,&from,&scratch,320*internal_res,240*internal_res,1,false);
+            SDL_CopyGPUTextureToTexture(copy,&scratch,&to,320*internal_res,240*internal_res,1,false);
+        }
+    }
+    if (picture_row) {
+        SDL_GPUTexture *targets[] = {scaled_vram_render,
+            interpolated_scale == internal_res ? interpolated_vram : NULL};
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!targets[i]) continue;
+            float centre = WidescreenCentre();
+            if (i && !ws_centred && WidescreenDrawPicture() >= 0)
+                centre = display_area.x + WidescreenPivot(ws_mid_shift[WidescreenDrawPicture()]);
+            float squeeze = WidescreenDraw() ? WS_SQUEEZE : 1.0f;
+            int x0 = SDL_clamp(SDL_lroundf((centre + (src_x-centre)*squeeze)*internal_res),
+                               0, VRAM_W*(int)internal_res);
+            int x1 = SDL_clamp(SDL_lroundf((centre + (src_x+copy_w-centre)*squeeze)*internal_res),
+                               0, VRAM_W*(int)internal_res);
+            if (x1 <= x0) continue;
+            SDL_GPUTextureLocation source = {.texture=targets[i], .x=x0, .y=src_y*internal_res};
+            SDL_GPUTextureLocation scratch = source;
+            scratch.texture = scaled_blend_sample;
+            SDL_GPUTextureLocation dest = source;
+            dest.y = dst_y*internal_res;
+            SDL_CopyGPUTextureToTexture(copy,&source,&scratch,x1-x0,internal_res,1,false);
+            SDL_CopyGPUTextureToTexture(copy,&scratch,&dest,x1-x0,internal_res,1,false);
+        }
+    }
     SDL_EndGPUCopyPass(copy);
     MarkVramDirty((SDL_Rect){dst_x, dst_y, copy_w, copy_h});
     MarkVramDirty((SDL_Rect){src_x, src_y, copy_w, copy_h});
-    SyncNativeVramToScaled(dst_x, dst_y, copy_w, copy_h);
+    if (!picture_row && !field_copy) SyncNativeVramToScaled(dst_x, dst_y, copy_w, copy_h);
 }
 
 void Draw_ResetBuffer(void) {

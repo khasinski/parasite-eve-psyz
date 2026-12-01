@@ -1059,6 +1059,8 @@ unsigned char* Psyz_VideoAllocCapturedFrame(int* w, int* h) {
     return out;
 }
 
+int Psyz_VideoCopyMenuFrame(int buffer_y, int restore) { (void)buffer_y; (void)restore; return 0; }
+
 unsigned char* Psyz_VideoAllocRenderedFrame(int* w, int* h) {
     if (w)
         *w = 0;

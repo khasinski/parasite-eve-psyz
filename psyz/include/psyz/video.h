@@ -393,6 +393,7 @@ unsigned char* Psyz_VideoAllocCapturedFrame(int* w, int* h);
  * @param h Required output height (zero on failure)
  * @return NULL on failure, or a buffer to release with free(ptr)
  */
+int Psyz_VideoCopyMenuFrame(int buffer_y, int restore);
 unsigned char* Psyz_VideoAllocRenderedFrame(int* w, int* h);
 
 /**

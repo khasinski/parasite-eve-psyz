@@ -822,6 +822,8 @@ unsigned char* Psyz_VideoAllocVramDump(int* w, int* h) {
     return AllocRgb888FboRegion(vram_fbo, 0, 0, VRAM_W, VRAM_H);
 }
 
+int Psyz_VideoCopyMenuFrame(int buffer_y, int restore) { (void)buffer_y; (void)restore; return 0; }
+
 unsigned char* Psyz_VideoAllocRenderedFrame(int* w, int* h) {
     if (w)
         *w = 0;

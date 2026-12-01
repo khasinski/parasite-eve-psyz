@@ -85,16 +85,31 @@ void main() {
     // Outpainted room margins are presentation-only. They must never reach
     // the native target, even if camera motion moves a margin into its bounds.
     if (hdUV.z>1.5) {
-        if (hdUV.z>2.5 || passMode.y<=1u) discard;
+        if ((hdUV.z>2.5 && hdUV.z<3.5) || passMode.y<=1u) discard;
         vec3 tint=min(floor(vertexColor.rgb*127.5+0.5),vec3(255.0))/128.0;
         vec4 material=texture(texHD,hdUV.xy);
         if (material.a<0.5) discard;
+        if (hdUV.z>3.5) {
+            ivec2 size=textureSize(texHD,0);
+            ivec2 pos=ivec2(hdUV.xy*vec2(size))+ivec2(0,size.y/2);
+            vec4 still=texelFetch(texHD,pos,0);
+            if(still.a>0.0) {
+                vec3 movie=fetchModelTexel(ivec2(resolveTexel())).rgb;
+                vec3 delta=movie-still.rgb;
+                float magnitude=max(max(abs(delta.r),abs(delta.g)),abs(delta.b));
+                material.rgb+=still.a*delta*clamp((magnitude-0.02)/0.04,0.0,1.0);
+            }
+        }
         FragColor=vec4(clamp(material.rgb*tint,0.0,1.0),passMode.x==1u?0.0:1.0);
         return;
     }
     vec4 texColor=textureMode==0u ? vec4(1,1,1,2) :
         fetchModelTexel(ivec2(resolveTexel()));
-    if ((passMode.w & 1u)!=0u && model!=0u && textureMode!=0u) {
+    // The 40x40 additive lobby lamp cell is enlarged over the HD room plate.
+    // Reconstruct its palette colours before modulation and additive blending.
+    bool lampFlare = passMode.y > 1u && polygon != 0u && vertexColor.a < 0.75 &&
+        tpage == 0x2bu && clut == 0x4382u && uvBounds == vec4(80, 0, 119, 39);
+    if (lampFlare || ((passMode.w & 1u)!=0u && model!=0u && textureMode!=0u)) {
         vec2 pos=rawUV-vec2(0.5);
         ivec2 lo=ivec2(uvBounds.xy),hi=ivec2(uvBounds.zw);
         ivec2 origin=ivec2(floor(pos));vec2 weight=fract(pos);
@@ -138,7 +153,8 @@ void main() {
     if ((passMode.w & 2u) != 0u && textureMode != 0u)
         modColor = texColor.rgb * vertexColor.rgb;
     modColor = applyDither(modColor);
-    bool enhancedPixel=false;
+    bool enhancedPixel=lampFlare;
+    if (lampFlare) modColor=clamp(texColor.rgb*vertexColor.rgb,0.0,1.0);
     // Presentation only. The original texel still owns coverage, STP and
     // palette changes. Unmatched reference colours fall back pixel by pixel.
     if (passMode.y>1u && hdUV.z>0.5 && textureMode!=0u) {
@@ -146,7 +162,9 @@ void main() {
         ivec2 reference=ivec2(hdUV.xy*vec2(size))+ivec2(0,size.y/2);
         vec3 basis=texelFetch(texHD,reference,0).rgb;
         if (all(equal(floor(basis*31.0+0.5),floor(texColor.rgb*31.0+0.5)))) {
-            vec3 enhanced=texture(texHD,hdUV.xy).rgb;
+            vec4 material=texture(texHD,hdUV.xy);
+            if (material.a<0.5) discard;
+            vec3 enhanced=material.rgb;
             vec3 tint=min(floor(vertexColor.rgb*127.5+0.5),vec3(255.0))/128.0;
             modColor=clamp(enhanced*tint,0.0,1.0);
             enhancedPixel=true;
