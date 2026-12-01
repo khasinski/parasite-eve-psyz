@@ -43,6 +43,10 @@ PsyzOverlayInitCB_SDL3GPU Psyz_OverlayInit_SDL3GPU(
 PsyzOverlayRenderCB_SDL3GPU Psyz_OverlayRender_SDL3GPU(
     PsyzOverlayRenderCB_SDL3GPU cb);
 
+/* Feature macro so downstream ports can detect preview-pass, viewport-query,
+ * and scaled-VRAM blit support at compile time. */
+#define PSYZ_HAS_PREVIEW_GPU_HOOKS 1
+
 /* Exact swapchain rectangle where the PS1 display area was blitted for the
  * current frame (after aspect, widescreen, or Fill-the-TV presentation). */
 typedef struct PsyzGameViewport_SDL3GPU {
