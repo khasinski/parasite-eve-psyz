@@ -164,7 +164,13 @@ static void SetWindowSizeInPixels(int width, int height) {
 }
 
 static float GetCurrentGameAspectRatio(int disp_w, int disp_h) {
+    if (aspect_mode == PSYZ_ASPECT_DISPLAY && !Psyz_VideoGetWidescreen()) {
+        /* Classic 4:3: the displayed lines fill the 4:3 height, as on a TV
+         * with the overscan cropped (320x224 shows at 4:3, not 320:224). */
+        return (4.0f / 3.0f) * ((float)set_disp_horiz / 256.0f);
+    }
     if (aspect_mode == PSYZ_ASPECT_DISPLAY) {
+        /* Widescreen derives its view width from the uncropped picture. */
         float vref = is_pal ? 288.0f : 240.0f;
         return (4.0f / 3.0f) * ((float)set_disp_horiz / 256.0f) /
                ((float)set_disp_vert / vref);
