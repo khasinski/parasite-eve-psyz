@@ -4291,6 +4291,78 @@ void Draw_ClearImage(PS1_RECT* rect, u_char r, u_char g, u_char b) {
     SyncNativeVramToScaled(rect->x, rect->y, rect->w, rect->h);
 }
 
+bool Psyz_BlitToScaledVram_SDL3GPU(
+    SDL_GPUTexture* src_texture,
+    int src_x, int src_y, int src_w, int src_h,
+    int vram_x, int vram_y, int vram_w, int vram_h,
+    bool linear_filter) {
+    if (!src_texture || src_x < 0 || src_y < 0 || src_w <= 0 || src_h <= 0 ||
+        vram_x < 0 || vram_y < 0 || vram_w <= 0 || vram_h <= 0 ||
+        vram_x + vram_w > VRAM_W || vram_y + vram_h > VRAM_H) {
+        return false;
+    }
+    if (gpu_failed || !is_platform_init_successful || UseSoftwareBackend() ||
+        !device || !vram_render) {
+        return false;
+    }
+    Draw_FlushBuffer();
+    const bool blit_scaled = scaled_vram_render && internal_res > 1u;
+    const bool blit_interp = interpolated_vram &&
+                             interpolated_scale == internal_res &&
+                             internal_res > 1u;
+    SDL_GPUCommandBuffer* cmd =
+        ReserveDrawDescriptors(1u + (blit_scaled ? 1u : 0u) +
+                               (blit_interp ? 1u : 0u));
+    if (!cmd) {
+        return false;
+    }
+    const SDL_GPUFilter filter =
+        linear_filter ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    const SDL_GPUBlitInfo native_blit = {
+        .source = {.texture = src_texture,
+                   .x = (Uint32)src_x,
+                   .y = (Uint32)src_y,
+                   .w = (Uint32)src_w,
+                   .h = (Uint32)src_h},
+        .destination = {.texture = vram_render,
+                        .x = (Uint32)vram_x,
+                        .y = (Uint32)vram_y,
+                        .w = (Uint32)vram_w,
+                        .h = (Uint32)vram_h},
+        .load_op = SDL_GPU_LOADOP_LOAD,
+        .filter = filter,
+    };
+    SDL_BlitGPUTexture(cmd, &native_blit);
+    if (blit_scaled) {
+        const SDL_GPUBlitInfo scaled_blit = {
+            .source = native_blit.source,
+            .destination = {.texture = scaled_vram_render,
+                            .x = (Uint32)vram_x * internal_res,
+                            .y = (Uint32)vram_y * internal_res,
+                            .w = (Uint32)vram_w * internal_res,
+                            .h = (Uint32)vram_h * internal_res},
+            .load_op = SDL_GPU_LOADOP_LOAD,
+            .filter = filter,
+        };
+        SDL_BlitGPUTexture(cmd, &scaled_blit);
+    }
+    if (blit_interp) {
+        const SDL_GPUBlitInfo interp_blit = {
+            .source = native_blit.source,
+            .destination = {.texture = interpolated_vram,
+                            .x = (Uint32)vram_x * internal_res,
+                            .y = (Uint32)vram_y * internal_res,
+                            .w = (Uint32)vram_w * internal_res,
+                            .h = (Uint32)vram_h * internal_res},
+            .load_op = SDL_GPU_LOADOP_LOAD,
+            .filter = filter,
+        };
+        SDL_BlitGPUTexture(cmd, &interp_blit);
+    }
+    MarkVramDirty((SDL_Rect){vram_x, vram_y, vram_w, vram_h});
+    return true;
+}
+
 void Draw_LoadImage(PS1_RECT* rect, u_long* p) {
     if (UseSoftwareBackend()) {
         software_rasterizer.load_image(rect, p);

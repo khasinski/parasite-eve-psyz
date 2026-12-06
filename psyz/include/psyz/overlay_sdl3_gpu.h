@@ -43,6 +43,31 @@ PsyzOverlayInitCB_SDL3GPU Psyz_OverlayInit_SDL3GPU(
 PsyzOverlayRenderCB_SDL3GPU Psyz_OverlayRender_SDL3GPU(
     PsyzOverlayRenderCB_SDL3GPU cb);
 
+/* Feature macro so downstream ports can detect scaled-VRAM blit support at
+ * compile time. */
+#define PSYZ_HAS_PREVIEW_GPU_HOOKS 1
+
+/* Blit a caller-owned high-resolution GPU texture directly into the PS1 draw
+ * buffer (1x VRAM plus the active scaled VRAM target when internal resolution
+ * is > 1x). Flushes queued PS1 primitives first so backgrounds land underneath
+ * and subsequent PS1 UI sprites (cursors, help text, prompts) draw on top.
+ *
+ * Caller contract:
+ *  - src_texture must be created with SDL_GPU_TEXTUREUSAGE_SAMPLER (required by
+ *    SDL for blit sources) and stays owned by the caller.
+ *  - The source rectangle must lie inside src_texture; only non-negative
+ *    coordinates are checked here. The VRAM rectangle is bounds-checked.
+ *  - Blitting over a VRAM region marks it dirty, which also invalidates
+ *    caches derived from VRAM (e.g. duck models and the dialogue font) when
+ *    the rectangle overlaps them.
+ * Returns false if the GPU backend is inactive, failed, or the VRAM rectangle
+ * is out of bounds. */
+bool Psyz_BlitToScaledVram_SDL3GPU(
+    SDL_GPUTexture* src_texture,
+    int src_x, int src_y, int src_w, int src_h,
+    int vram_x, int vram_y, int vram_w, int vram_h,
+    bool linear_filter);
+
 #ifdef __cplusplus
 }
 #endif
