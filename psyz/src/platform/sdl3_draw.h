@@ -42,7 +42,7 @@ typedef struct {
 } Vertex;
 
 #ifdef PSYZ_CAPTURE_INTERPOLATION
-static void InterpCapture(const void *packet,Vertex *v,unsigned count);
+static void InterpCapture(const void* packet, Vertex* v, unsigned count);
 #endif
 
 // ===== SDL3 reserved TPAGE flags, invalid on real hardware =====
@@ -64,7 +64,12 @@ static void SetPolygonAttributes(Vertex* vertices) {
     int64_t magnitude = area < 0 ? -area : area;
     for (int i = 0; i < 3; ++i) {
         const short coverage[8] = {
-            a->x, a->y, b->x, b->y, c->x, c->y,
+            a->x,
+            a->y,
+            b->x,
+            b->y,
+            c->x,
+            c->y,
             (short)((area > 0) - (area < 0)),
             (short)(magnitude > 32767 ? 32767 : magnitude)};
         memcpy(vertices[i].polygon_coverage, coverage, sizeof(coverage));
@@ -147,7 +152,7 @@ static void Draw_EnqueueBuffer(int vertices, int indices) {
     assert(n_indices + indices <= MAX_INDEX_COUNT);
 
 #ifdef PSYZ_CAPTURE_INTERPOLATION
-    PSYZ_CAPTURE_INTERPOLATION(vertex_cur,(unsigned)vertices);
+    PSYZ_CAPTURE_INTERPOLATION(vertex_cur, (unsigned)vertices);
 #endif
     vertex_cur += vertices;
     index_cur += indices;

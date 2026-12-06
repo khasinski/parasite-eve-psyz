@@ -916,8 +916,8 @@ static void PresentPackedFrame(void) {
         for (int x = out_x; x < out_x + out_w && x < pres_x + target_w; ++x) {
             int sx = (x - pres_x) * game_w / target_w;
             const u8* rgb = (const u8*)row + sx * 3;
-            fb[y * FB_STRIDE + x] = (rgb[0] >> 3) | ((rgb[1] >> 3) << 5) |
-                                    ((rgb[2] >> 3) << 10);
+            fb[y * FB_STRIDE + x] =
+                (rgb[0] >> 3) | ((rgb[1] >> 3) << 5) | ((rgb[2] >> 3) << 10);
         }
     }
 }
@@ -1035,7 +1035,7 @@ PsyzSize Psyz_VideoGetDisplaySize(void) {
 }
 
 /* The PSP queue carries native primitives without interpolation metadata. */
-void Psyz_GpuCopyInterpolationPacket(const void *from, const void *to) {
+void Psyz_GpuCopyInterpolationPacket(const void* from, const void* to) {
     (void)from;
     (void)to;
 }

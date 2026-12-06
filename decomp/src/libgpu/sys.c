@@ -338,13 +338,13 @@ void DrawOTag(OT_TYPE* p) {
     if (info.level >= 2) {
         GPU_printf("DrawOTag(%08x)...\n", p);
     }
-    #ifdef PE_PS5_GPU_NATIVE
-    int native_accepted =
-    #endif
-    D_800B8920->addque2(
-        (int (*)(u_long, u_long))D_800B8920->cwc, (u_long)p, 0, 0);
 #ifdef PE_PS5_GPU_NATIVE
-    Psyz_VideoMovieFrameQueued(native_accepted==0);
+    int native_accepted =
+#endif
+        D_800B8920->addque2(
+            (int (*)(u_long, u_long))D_800B8920->cwc, (u_long)p, 0, 0);
+#ifdef PE_PS5_GPU_NATIVE
+    Psyz_VideoMovieFrameQueued(native_accepted == 0);
 #endif
 }
 
@@ -367,14 +367,14 @@ void DrawOTagEnv(OT_TYPE* p, DRAWENV* env) {
     }
     SetDrawEnv2(&env->dr_env, env);
     setaddr(&env->dr_env, p);
-    #ifdef PE_PS5_GPU_NATIVE
+#ifdef PE_PS5_GPU_NATIVE
     int native_accepted =
-    #endif
-    D_800B8920->addque2((int (*)(u_long, u_long))D_800B8920->cwc,
-                        (u_long)&env->dr_env, sizeof(DR_ENV), 0);
+#endif
+        D_800B8920->addque2((int (*)(u_long, u_long))D_800B8920->cwc,
+                            (u_long)&env->dr_env, sizeof(DR_ENV), 0);
     __builtin_memcpy(&info.draw, env, sizeof(DRAWENV));
 #ifdef PE_PS5_GPU_NATIVE
-    Psyz_VideoMovieFrameQueued(native_accepted==0);
+    Psyz_VideoMovieFrameQueued(native_accepted == 0);
 #endif
 }
 

@@ -3,17 +3,67 @@
 #include <psyz/overlay_sdl3_gl.h>
 #include <assert.h>
 /* The experimental atlas path currently targets SDL_GPU only. */
-int Psyz_GpuLoadSpriteAtlas(uint64_t key, const char *path) { (void)key; (void)path; return 0; }
-int Psyz_GpuLoadSpriteAtlasPixels(uint64_t key, const void *rgba, int width, int height, int pitch) { (void)key; (void)rgba; (void)width; (void)height; (void)pitch; return 0; }
-void Psyz_GpuSelectSpriteAtlas(uint64_t key, unsigned int cell) { (void)key; (void)cell; }
-void Psyz_GpuSelectSpriteAtlasTile(uint64_t key, unsigned int cell, unsigned int u0, unsigned int v0) { (void)key; (void)cell; (void)u0; (void)v0; }
-int Psyz_GpuSetPageHdWindows(const unsigned short *xys, int count) { (void)xys; (void)count; return 0; }
-int Psyz_GpuSetPageHd(unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1, const void *rgba, const void *ref, int width, int height, int pitch) { (void)tpage; (void)clut_y0; (void)clut_y1; (void)rgba; (void)ref; (void)width; (void)height; (void)pitch; return 0; }
-int Psyz_GpuGetSpriteAtlasesEnabled(void) {return 0;}
-void Psyz_GpuSetSpriteAtlasesEnabled(int enabled) {(void)enabled;}
+int Psyz_GpuLoadSpriteAtlas(uint64_t key, const char* path) {
+    (void)key;
+    (void)path;
+    return 0;
+}
+int Psyz_GpuLoadSpriteAtlasPixels(
+    uint64_t key, const void* rgba, int width, int height, int pitch) {
+    (void)key;
+    (void)rgba;
+    (void)width;
+    (void)height;
+    (void)pitch;
+    return 0;
+}
+void Psyz_GpuSelectSpriteAtlas(uint64_t key, unsigned int cell) {
+    (void)key;
+    (void)cell;
+}
+void Psyz_GpuSelectSpriteAtlasTile(
+    uint64_t key, unsigned int cell, unsigned int u0, unsigned int v0) {
+    (void)key;
+    (void)cell;
+    (void)u0;
+    (void)v0;
+}
+int Psyz_GpuSetPageHdWindows(const unsigned short* xys, int count) {
+    (void)xys;
+    (void)count;
+    return 0;
+}
+int Psyz_GpuSetPageHd(
+    unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1,
+    const void* rgba, const void* ref, int width, int height, int pitch) {
+    (void)tpage;
+    (void)clut_y0;
+    (void)clut_y1;
+    (void)rgba;
+    (void)ref;
+    (void)width;
+    (void)height;
+    (void)pitch;
+    return 0;
+}
+int Psyz_GpuGetSpriteAtlasesEnabled(void) { return 0; }
+void Psyz_GpuSetSpriteAtlasesEnabled(int enabled) { (void)enabled; }
 void Psyz_GpuResetSpriteAtlases(void) {}
-int Psyz_VideoSetMovieFrame(int y,const char *path) {(void)y;(void)path;return 0;}
-int Psyz_VideoSetRgb24Backdrop(const char *p,const unsigned char *r,int w,int h,int t,int b) {(void)p;(void)r;(void)w;(void)h;(void)t;(void)b;return 0;}
+int Psyz_VideoSetMovieFrame(int y, const char* path) {
+    (void)y;
+    (void)path;
+    return 0;
+}
+int Psyz_VideoSetRgb24Backdrop(
+    const char* p, const unsigned char* r, int w, int h, int t, int b) {
+    (void)p;
+    (void)r;
+    (void)w;
+    (void)h;
+    (void)t;
+    (void)b;
+    return 0;
+}
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -81,9 +131,9 @@ static const char vertex_shader_body[] = {
     "flat out uint indexShift;\n"   // Shift for index extraction
     "flat out uint indexMask;\n"    // Mask for color index
     "flat out uint polygon;\n"
-    "flat out uint dither;\n"       // 1 when this primitive dithers
-    "flat out ivec2 pageBase;\n"    // texture page origin, in VRAM pixels
-    "flat out uvec4 texWindow;\n"   // GP0(E2h) as {and.xy, or.zw}
+    "flat out uint dither;\n"     // 1 when this primitive dithers
+    "flat out ivec2 pageBase;\n"  // texture page origin, in VRAM pixels
+    "flat out uvec4 texWindow;\n" // GP0(E2h) as {and.xy, or.zw}
     "\n"
     "void main() {\n"
     "    polygon = uint(tex.w) & 0x2000u;\n"
@@ -92,7 +142,8 @@ static const char vertex_shader_body[] = {
     "    rgbDx = uvec3(gradientRG.xz, gradientB.x);\n"
     "    rgbDy = uvec3(gradientRG.yw, gradientB.y);\n"
     "    uvGradient = gradientUV;\n"
-    "    uvOrigin = ivec4(ivec2(pos + drawOffset), ivec2(polygonUV * 4096.0));\n"
+    "    uvOrigin = ivec4(ivec2(pos + drawOffset), ivec2(polygonUV * "
+    "4096.0));\n"
     "    float x = ((bias + pos.x + drawOffset.x) / (1024.0 / 2.0)) - 1.0;\n"
     "    float y = ((bias + pos.y + drawOffset.y) / (512.0 / 2.0)) - 1.0;\n"
     "    gl_Position = vec4(x, y, 0.0, 1.0);\n"
@@ -104,7 +155,8 @@ static const char vertex_shader_body[] = {
     "    uint texWord = uint(tex.w);\n"
     "    tpage = texWord & 0x1FFu;\n"
     "    dither = (texWord & 0x4000u) != 0u ? 1u : 0u;\n"
-    "    rawUV = polygon != 0u ? polygonUV - (nativeGrid ? 0.0 : 0.5) : tex.xy;\n"
+    "    rawUV = polygon != 0u ? polygonUV - (nativeGrid ? 0.0 : 0.5) : "
+    "tex.xy;\n"
     // Determine texture mode and pre-compute parameters
     "    subPixelMask = 0u;\n"
     "    texelShift = 0u;\n"
@@ -167,7 +219,8 @@ static const char fragment_shader_body[] = {
     "        uv = rawUV;\n"
     "        if (nativeGrid) {\n"
     "            uvec2 d = uvec2(ivec2(gl_FragCoord.xy) - uvOrigin.xy);\n"
-    "            uvec2 q = uvec2(uvOrigin.zw) + uvGradient.xz * d.x + uvGradient.yw * d.y;\n"
+    "            uvec2 q = uvec2(uvOrigin.zw) + uvGradient.xz * d.x + "
+    "uvGradient.yw * d.y;\n"
     "            uv = vec2(ivec2(q) >> 12);\n"
     "        }\n"
     "    }\n"
@@ -230,7 +283,8 @@ static const char fragment_shader_body[] = {
     "    float bias = polygon == 0u ? 0.5 : 0.0;\n"
     "    if (polygon != 0u && nativeGrid) {\n"
     "        uvec2 delta = uvec2(ivec2(gl_FragCoord.xy) - uvOrigin.xy);\n"
-    "        color8 = vec3(ivec3(rgbOrigin + rgbDx * delta.x + rgbDy * delta.y)) / 4096.0;\n"
+    "        color8 = vec3(ivec3(rgbOrigin + rgbDx * delta.x + rgbDy * "
+    "delta.y)) / 4096.0;\n"
     "        bias = 1.0 / 8192.0;\n"
     "    }\n"
     "    vec3 modColor;\n"
@@ -249,7 +303,8 @@ static const char fragment_shader_body[] = {
     "vertexColor.rgb;\n"
     "    modColor = applyDither(modColor);\n"
     "    if (isSemiTrans && colorSemiTrans) {\n"
-    "        vec3 dst = texelFetch(background, ivec2(gl_FragCoord.xy) - backgroundOrigin, 0).rgb;\n"
+    "        vec3 dst = texelFetch(background, ivec2(gl_FragCoord.xy) - "
+    "backgroundOrigin, 0).rgb;\n"
     "        uint mode = (tpage >> 5u) & 3u;\n"
     "        if (fullColor) {\n"
     "            if (mode == 0u) modColor = (dst + modColor) * 0.5;\n"
@@ -476,7 +531,8 @@ bool InitPlatform() {
     uniform_tex_vram = glGetUniformLocation(shader_program, "texVram");
     uniform_draw_offset = glGetUniformLocation(shader_program, "drawOffset");
     glUniform1i(glGetUniformLocation(shader_program, "background"), 1);
-    uniform_background_origin = glGetUniformLocation(shader_program, "backgroundOrigin");
+    uniform_background_origin =
+        glGetUniformLocation(shader_program, "backgroundOrigin");
     uniform_native_grid = glGetUniformLocation(shader_program, "nativeGrid");
     uniform_full_color = glGetUniformLocation(shader_program, "fullColor");
 
@@ -1092,17 +1148,22 @@ static void Draw_InitBuffer() {
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(Vertex),
                           (void*)offsetof(Vertex, twin));
     glEnableVertexAttribArray(3);
-    glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, polygon_uv));
+    glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                          (void*)offsetof(Vertex, polygon_uv));
     glEnableVertexAttribArray(4);
-    glVertexAttribIPointer(5, 4, GL_UNSIGNED_INT, sizeof(Vertex), (void*)offsetof(Vertex, polygon_gradient));
+    glVertexAttribIPointer(5, 4, GL_UNSIGNED_INT, sizeof(Vertex),
+                           (void*)offsetof(Vertex, polygon_gradient));
     glEnableVertexAttribArray(5);
-    glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, polygon_rgb));
+    glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                          (void*)offsetof(Vertex, polygon_rgb));
     glEnableVertexAttribArray(6);
-    glVertexAttribIPointer(7, 4, GL_UNSIGNED_INT, sizeof(Vertex),
-                           (void*)(offsetof(Vertex, polygon_gradient) + 4 * sizeof(unsigned)));
+    glVertexAttribIPointer(
+        7, 4, GL_UNSIGNED_INT, sizeof(Vertex),
+        (void*)(offsetof(Vertex, polygon_gradient) + 4 * sizeof(unsigned)));
     glEnableVertexAttribArray(7);
-    glVertexAttribIPointer(8, 2, GL_UNSIGNED_INT, sizeof(Vertex),
-                           (void*)(offsetof(Vertex, polygon_gradient) + 8 * sizeof(unsigned)));
+    glVertexAttribIPointer(
+        8, 2, GL_UNSIGNED_INT, sizeof(Vertex),
+        (void*)(offsetof(Vertex, polygon_gradient) + 8 * sizeof(unsigned)));
     glEnableVertexAttribArray(8);
     glBindVertexArray(0);
 }
@@ -1180,9 +1241,11 @@ int Draw_PushPrim(u_long* packets, int max_len) {
             }
 
             if (nVertices == 4) {
-                Vertex second[3] = {vertex_cur[1], vertex_cur[3], vertex_cur[2]};
+                Vertex second[3] = {vertex_cur[1], vertex_cur[3],
+                                    vertex_cur[2]};
                 memcpy(vertex_cur + 3, second, sizeof(second));
-                for (int i = 3; i < 6; ++i) index_cur[i] = n_vertices + i;
+                for (int i = 3; i < 6; ++i)
+                    index_cur[i] = n_vertices + i;
                 nVertices = 6;
                 SetPolygonAttributes(vertex_cur + 3);
             }
@@ -1588,7 +1651,7 @@ static void DrawBlendedTriangle(int start, int scale, const GLint clip[4]) {
     int bottom = clip[1] + clip[3], top = clip[1];
     float grid = GetDrawGridXScale();
     for (int i = 0; i < 3; ++i) {
-        const Vertex *v = &vertex_buf[index_buf[start + i]];
+        const Vertex* v = &vertex_buf[index_buf[start + i]];
         float x = (draw_offset.x + v->x * grid) * scale;
         float y = (draw_offset.y + v->y) * scale;
         left = SDL_min(left, (int)floorf(x) - 2);
@@ -1601,9 +1664,11 @@ static void DrawBlendedTriangle(int start, int scale, const GLint clip[4]) {
     right = SDL_min(right, SDL_min(VRAM_W * scale, clip[0] + clip[2]));
     top = SDL_min(top, SDL_min(VRAM_H * scale, clip[1] + clip[3]));
     int width = right - left, height = top - bottom;
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0)
+        return;
     glActiveTexture(GL_TEXTURE1);
-    if (!blend_texture) glGenTextures(1, &blend_texture);
+    if (!blend_texture)
+        glGenTextures(1, &blend_texture);
     glBindTexture(GL_TEXTURE_2D, blend_texture);
     if (width > blend_width || height > blend_height) {
         blend_width = SDL_max(blend_width, width);
@@ -1640,7 +1705,8 @@ static void DrawBatchAtScale(int scale) {
             start += 3;
         } else {
             int end = start + 3;
-            while (end < n_indices && vertex_buf[index_buf[end]].a == 0xFF) end += 3;
+            while (end < n_indices && vertex_buf[index_buf[end]].a == 0xFF)
+                end += 3;
             DrawIndices(start, end);
             start = end;
         }
@@ -1699,25 +1765,52 @@ void Draw_FlushBuffer(void) {
     Draw_ResetBuffer();
 }
 
-int Psyz_GpuSetFrameInterpolation(int enabled){(void)enabled;return -1;}
-int Psyz_GpuGetFrameInterpolation(void){return 0;}
-int Psyz_GpuGetFrameInterpolationRequested(void){return 0;}
-float Psyz_GpuGetPresentedFps(void){return 0.0f;}
-unsigned long long Psyz_GpuGetInterpolatedPresentCount(void){return 0;}
-void Psyz_GpuRegisterInterpolationPair(const void *a,const void *b){(void)a;(void)b;}
-void Psyz_GpuCopyInterpolationPacket(const void *a,const void *b){(void)a;(void)b;}
-void Psyz_GpuResetInterpolation(void){}
-void Psyz_GpuBeginInterpolationFrame(void){}
-void Psyz_GpuPrepareInterpolatedPresent(int y){(void)y;}
+int Psyz_GpuSetFrameInterpolation(int enabled) {
+    (void)enabled;
+    return -1;
+}
+int Psyz_GpuGetFrameInterpolation(void) { return 0; }
+int Psyz_GpuGetFrameInterpolationRequested(void) { return 0; }
+float Psyz_GpuGetPresentedFps(void) { return 0.0f; }
+unsigned long long Psyz_GpuGetInterpolatedPresentCount(void) { return 0; }
+void Psyz_GpuRegisterInterpolationPair(const void* a, const void* b) {
+    (void)a;
+    (void)b;
+}
+void Psyz_GpuCopyInterpolationPacket(const void* a, const void* b) {
+    (void)a;
+    (void)b;
+}
+void Psyz_GpuResetInterpolation(void) {}
+void Psyz_GpuBeginInterpolationFrame(void) {}
+void Psyz_GpuPrepareInterpolatedPresent(int y) { (void)y; }
 
-void Psyz_GpuClearInterpolationPackets(void){}
+void Psyz_GpuClearInterpolationPackets(void) {}
 
-void Psyz_GpuEnsureInterpolationPair(const void *a,const void *b){(void)a;(void)b;}
-void Psyz_GpuEnsureInterpolationBackgroundPair(const void *a,const void *b){(void)a;(void)b;}
+void Psyz_GpuEnsureInterpolationPair(const void* a, const void* b) {
+    (void)a;
+    (void)b;
+}
+void Psyz_GpuEnsureInterpolationBackgroundPair(const void* a, const void* b) {
+    (void)a;
+    (void)b;
+}
 
-void Psyz_GpuRegisterInterpolationBackgroundPair(const void *a,const void *b){(void)a;(void)b;}
-void Psyz_GpuSetInterpolationCamera(int x,int y){(void)x;(void)y;}
-int Psyz_VideoSetDynamicLighting(int enabled){(void)enabled;return -1;}
-int Psyz_VideoGetDynamicLighting(void){return 0;}
-int Psyz_VideoSetEffectGeometryCorrection(int enabled){(void)enabled;return -1;}
-int Psyz_VideoGetEffectGeometryCorrection(void){return 0;}
+void Psyz_GpuRegisterInterpolationBackgroundPair(const void* a, const void* b) {
+    (void)a;
+    (void)b;
+}
+void Psyz_GpuSetInterpolationCamera(int x, int y) {
+    (void)x;
+    (void)y;
+}
+int Psyz_VideoSetDynamicLighting(int enabled) {
+    (void)enabled;
+    return -1;
+}
+int Psyz_VideoGetDynamicLighting(void) { return 0; }
+int Psyz_VideoSetEffectGeometryCorrection(int enabled) {
+    (void)enabled;
+    return -1;
+}
+int Psyz_VideoGetEffectGeometryCorrection(void) { return 0; }

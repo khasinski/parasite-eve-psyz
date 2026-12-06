@@ -1,0 +1,7 @@
+# Vendored third-party code: keep upstream formatting.
+psyz/src/platform/fsr1/third_party/fsr1/*
+psyz/src/platform/duck_xxhash.h
+# Generated shader blobs.
+psyz/src/platform/fsr1/generated/*
+psyz/src/platform/movie_blur_shaders.h
+psyz/src/platform/movie_cleanup/movie_cleanup_shaders.h
