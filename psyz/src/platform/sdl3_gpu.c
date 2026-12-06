@@ -686,26 +686,6 @@ PsyzOverlayRenderCB_SDL3GPU Psyz_OverlayRender_SDL3GPU(
     return prev;
 }
 
-static PsyzOverlayRenderCB_SDL3GPU preview_render_cb;
-static PsyzGameViewport_SDL3GPU last_game_viewport;
-static bool last_game_viewport_valid;
-static unsigned gpu_device_generation;
-
-PsyzOverlayRenderCB_SDL3GPU Psyz_PreviewRender_SDL3GPU(
-    PsyzOverlayRenderCB_SDL3GPU cb) {
-    const PsyzOverlayRenderCB_SDL3GPU prev = preview_render_cb;
-    preview_render_cb = cb;
-    return prev;
-}
-
-bool Psyz_GetGameViewport_SDL3GPU(PsyzGameViewport_SDL3GPU* out) {
-    if (!out || !last_game_viewport_valid) {
-        return false;
-    }
-    *out = last_game_viewport;
-    return true;
-}
-
 static SDL_GPUCommandBuffer* AcquireCmd(void) {
     if (gpu_failed || !device) return NULL;
     if (!pending_cmd) {
@@ -1659,7 +1639,6 @@ bool InitPlatform() {
     Sdl3Common_TimingInit();
 
     is_platform_init_successful = true;
-    ++gpu_device_generation;
     if (overlay_init_cb) {
         overlay_init_cb(sdl3_window, device);
     }
@@ -2849,31 +2828,9 @@ static void PlatformBackend_Present(void) {
                 };
                 SDL_BlitGPUTexture(cmd, &blit);
                 if (ws_view) MaskWidescreenEnds(cmd,swapchain,dst,ws_clip_left,ws_clip_right);
-                last_game_viewport.x = dst.x;
-                last_game_viewport.y = dst.y;
-                last_game_viewport.w = dst.w;
-                last_game_viewport.h = dst.h;
-                last_game_viewport.window_w = win.w;
-                last_game_viewport.window_h = win.h;
-                last_game_viewport.display_w = display_size.x;
-                last_game_viewport.display_h = display_size.y;
-                last_game_viewport.effective_scale = Psyz_VideoGetInternalResolution();
-                last_game_viewport.device_generation = gpu_device_generation;
-                last_game_viewport_valid = true;
 #ifdef PE_PS5_GPU_NATIVE
                 EndCommittedPresentation(&committed_scope);
 #endif
-            }
-            if (!ws_capture_active && preview_render_cb) {
-                SDL_GPUColorTargetInfo target = {
-                    .texture = swapchain,
-                    .load_op = SDL_GPU_LOADOP_LOAD,
-                    .store_op = SDL_GPU_STOREOP_STORE,
-                };
-                SDL_GPURenderPass* pass =
-                    SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
-                preview_render_cb(cmd, pass);
-                SDL_EndGPURenderPass(pass);
             }
             if (!ws_capture_active && overlay_frame_cb) {
                 overlay_frame_cb();
@@ -2923,7 +2880,6 @@ static void QuitPlatform(void) {
     SDL_Log("[Native quit] stage=retire-begin device=%d",device!=NULL);
 #endif
     SDL_RemoveEventWatch(WatchSwapchainResize, NULL);
-    last_game_viewport_valid = false;
     SoftwareRasterizer_SetMaterialSampler(NULL);
     CpuMaterialReset();
     if (device) {
@@ -4350,7 +4306,13 @@ bool Psyz_BlitToScaledVram_SDL3GPU(
         return false;
     }
     Draw_FlushBuffer();
-    SDL_GPUCommandBuffer* cmd = AcquireCmd();
+    const bool blit_scaled = scaled_vram_render && internal_res > 1u;
+    const bool blit_interp = interpolated_vram &&
+                             interpolated_scale == internal_res &&
+                             internal_res > 1u;
+    SDL_GPUCommandBuffer* cmd =
+        ReserveDrawDescriptors(1u + (blit_scaled ? 1u : 0u) +
+                               (blit_interp ? 1u : 0u));
     if (!cmd) {
         return false;
     }
@@ -4371,7 +4333,7 @@ bool Psyz_BlitToScaledVram_SDL3GPU(
         .filter = filter,
     };
     SDL_BlitGPUTexture(cmd, &native_blit);
-    if (scaled_vram_render && internal_res > 1u) {
+    if (blit_scaled) {
         const SDL_GPUBlitInfo scaled_blit = {
             .source = native_blit.source,
             .destination = {.texture = scaled_vram_render,
@@ -4384,8 +4346,7 @@ bool Psyz_BlitToScaledVram_SDL3GPU(
         };
         SDL_BlitGPUTexture(cmd, &scaled_blit);
     }
-    if (interpolated_vram && interpolated_scale == internal_res &&
-        internal_res > 1u) {
+    if (blit_interp) {
         const SDL_GPUBlitInfo interp_blit = {
             .source = native_blit.source,
             .destination = {.texture = interpolated_vram,
