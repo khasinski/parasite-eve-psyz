@@ -39,7 +39,8 @@ static int alloc_count;
 /* Compile the original module once with test-local stdio faults. The test
  * CMake target excludes its archive copy; no fault hooks enter the SDK API. */
 static FILE* cue_fault_file;
-static int cue_fault_mode, cue_fault_lines, cue_fault_read_error, cue_fault_closes;
+static int cue_fault_mode, cue_fault_lines, cue_fault_read_error,
+    cue_fault_closes;
 static FILE* cue_fault_open(const char* path, const char* mode) {
     FILE* file = fopen(path, mode);
     if (cue_fault_mode && !strcmp(path, cue) && !strcmp(mode, "r"))
@@ -47,13 +48,15 @@ static FILE* cue_fault_open(const char* path, const char* mode) {
     return file;
 }
 static char* cue_fault_gets(char* text, int size, FILE* file) {
-    if (file == cue_fault_file && (cue_fault_mode & 1) && cue_fault_lines >= 3) {
+    if (file == cue_fault_file && (cue_fault_mode & 1) &&
+        cue_fault_lines >= 3) {
         cue_fault_read_error = 1;
         errno = EIO;
         return NULL;
     }
     char* result = fgets(text, size, file);
-    if (file == cue_fault_file && result) cue_fault_lines++;
+    if (file == cue_fault_file && result)
+        cue_fault_lines++;
     return result;
 }
 static int cue_fault_error(FILE* file) {
@@ -61,9 +64,15 @@ static int cue_fault_error(FILE* file) {
 }
 static int cue_fault_close(FILE* file) {
     int fault = file == cue_fault_file;
-    if (fault) { cue_fault_closes++; cue_fault_file = NULL; }
+    if (fault) {
+        cue_fault_closes++;
+        cue_fault_file = NULL;
+    }
     int result = fclose(file);
-    if (fault && (cue_fault_mode & 2)) { errno = EIO; return EOF; }
+    if (fault && (cue_fault_mode & 2)) {
+        errno = EIO;
+        return EOF;
+    }
     return result;
 }
 #define fopen cue_fault_open
@@ -1295,8 +1304,8 @@ static void check_media_retires_audio(int is_xa) {
             for (int j = 0; j < SECTOR_SIZE / 2; ++j)
                 raw[i * SECTOR_SIZE / 2 + j] = 0x6000;
     }
-    mount_bin_cue_pair(raw, 8 * SECTOR_SIZE / 2,
-                       is_xa ? "MODE2/2352" : "AUDIO");
+    mount_bin_cue_pair(
+        raw, 8 * SECTOR_SIZE / 2, is_xa ? "MODE2/2352" : "AUDIO");
     CdReset(1);
     u_char mode = is_xa ? CdlModeRT | CdlModeSF : CdlModeDA;
     u_char filter[2] = {1, 0};

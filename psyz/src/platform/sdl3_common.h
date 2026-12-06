@@ -211,7 +211,8 @@ int Psyz_VideoSetAspectMode(PsyzAspectMode mode) {
     }
 #ifdef PE_PS5_GPU_NATIVE
     /* Finish queued vertices with their old aspect-dependent draw contract. */
-    if(aspect_mode!=mode)Draw_FlushBuffer();
+    if (aspect_mode != mode)
+        Draw_FlushBuffer();
 #endif
     aspect_mode = mode;
     return 0;
@@ -245,7 +246,8 @@ static PsyzVideoStats gpu_stats = {0};
 static unsigned game_speed = 1;
 static Uint64 last_present_time = 0;
 static bool present_skip = false; // this frame is not shown
-static bool frame_presented = false; // swapchain image was acquired and queued this frame
+static bool frame_presented =
+    false; // swapchain image was acquired and queued this frame
 
 static Uint32 WallVblankCount(void) {
     return (Uint32)((double)SDL_GetTicksNS() * target_frame_rate * game_speed /
@@ -326,9 +328,10 @@ static void ConfigureVSync(double target_fps) {
 
     /* The game may run on a secondary display with a different refresh rate.
      * Window placement, not the desktop's primary display, governs pacing. */
-    SDL_DisplayID display_id = sdl3_window
-        ? SDL_GetDisplayForWindow(sdl3_window) : 0;
-    if (!display_id) display_id = SDL_GetPrimaryDisplay();
+    SDL_DisplayID display_id =
+        sdl3_window ? SDL_GetDisplayForWindow(sdl3_window) : 0;
+    if (!display_id)
+        display_id = SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display_id);
     double detected_framerate = 60.0;
     if (mode && mode->refresh_rate > 0.0f) {
@@ -481,12 +484,14 @@ static void PaceDriverPresent(void) {
         return;
     }
     if (driver_submit_valid) {
-        double remaining = driver_frame_time_us - GetElapsedMicroseconds(
-            last_driver_submit, SDL_GetPerformanceCounter());
+        double remaining = driver_frame_time_us -
+                           GetElapsedMicroseconds(
+                               last_driver_submit, SDL_GetPerformanceCounter());
         if (remaining > 1000.0)
             SDL_DelayNS((Uint64)(remaining - 1000.0) * 1000);
-        while (GetElapsedMicroseconds(last_driver_submit,
-                   SDL_GetPerformanceCounter()) < driver_frame_time_us) {
+        while (GetElapsedMicroseconds(
+                   last_driver_submit, SDL_GetPerformanceCounter()) <
+               driver_frame_time_us) {
         }
     }
     last_driver_submit = SDL_GetPerformanceCounter();
@@ -508,12 +513,12 @@ static void WaitForNextFrame(void) {
      * fast-forward retain the existing game-clock software limiter. */
     const bool driver_pacing = use_driver_vsync && frame_presented &&
                                game_speed == 1 && driver_frame_time_us > 0.0;
-    const double frame_time_us = driver_pacing ? driver_frame_time_us :
-                                 target_frame_time_us / game_speed;
+    const double frame_time_us =
+        driver_pacing ? driver_frame_time_us
+                      : target_frame_time_us / game_speed;
     const double correction = driver_pacing ? 0.0 : drift_compensation;
     if (vsync_mode != PSYZ_VSYNC_LIMITLESS) {
-        double time_to_wait_us =
-            frame_time_us - elapsed_us + correction;
+        double time_to_wait_us = frame_time_us - elapsed_us + correction;
 
         // only wait if we're ahead of schedule (not running slow)
         /* Even a small early return can gradually refill the driver queue. */
@@ -541,8 +546,9 @@ static void WaitForNextFrame(void) {
         // apply gentle correction (10% per frame)
         /* A missed deadline is time spent doing work. Carrying that debt
          * into the next present produces a burst of short VRR frames. */
-        drift_compensation = driver_pacing || elapsed_us >= frame_time_us ? 0.0 :
-                             drift_compensation - frame_error * 0.1;
+        drift_compensation = driver_pacing || elapsed_us >= frame_time_us
+                                 ? 0.0
+                                 : drift_compensation - frame_error * 0.1;
         if (drift_compensation > 5000.0) {
             drift_compensation = 5000.0;
         }
@@ -766,7 +772,8 @@ static void AddGamepad(SDL_JoystickID id) {
         for (int first = 0; first < i; ++first) {
             if (SDL_IsJoystickVirtual(gamepads[first].id)) {
                 struct Gamepad added = gamepads[i];
-                memmove(&gamepads[first + 1], &gamepads[first], (i - first) * sizeof(gamepads[0]));
+                memmove(&gamepads[first + 1], &gamepads[first],
+                        (i - first) * sizeof(gamepads[0]));
                 gamepads[first] = added;
                 i = first;
                 break;
@@ -879,8 +886,9 @@ static unsigned int PadRead_Gamepad(struct Gamepad* g) {
     if (!g || !g->dev)
         return 0;
 #ifdef PE_PS5_PLUGINS
-    extern int pe_ps5_mods_capture_pad(SDL_Gamepad *);
-    if (pe_ps5_mods_capture_pad(g->dev)) return 0;
+    extern int pe_ps5_mods_capture_pad(SDL_Gamepad*);
+    if (pe_ps5_mods_capture_pad(g->dev))
+        return 0;
 #endif
     unsigned int result = 0;
     for (unsigned i = 0; i < 16; ++i) {
@@ -979,13 +987,13 @@ static void BuildPadFrame(int port, PsyzControllerKind kind, char* buf) {
         if (gamepads[port].dev) {
             SDL_Gamepad* d = gamepads[port].dev;
 #ifdef PE_PS5_PLUGINS
-            extern int pe_ps5_mods_capture_pad(SDL_Gamepad *);
+            extern int pe_ps5_mods_capture_pad(SDL_Gamepad*);
             if (!pe_ps5_mods_capture_pad(d)) {
 #endif
-            rx = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_RIGHTX));
-            ry = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_RIGHTY));
-            lx = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_LEFTX));
-            ly = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_LEFTY));
+                rx = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_RIGHTX));
+                ry = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_RIGHTY));
+                lx = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_LEFTX));
+                ly = AxisToByte(SDL_GetGamepadAxis(d, SDL_GAMEPAD_AXIS_LEFTY));
 #ifdef PE_PS5_PLUGINS
             }
 #endif
@@ -1107,11 +1115,13 @@ static void PollEvents(void) {
 #endif
             break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
-            if (sdl3_window && event.window.windowID == SDL_GetWindowID(sdl3_window))
+            if (sdl3_window &&
+                event.window.windowID == SDL_GetWindowID(sdl3_window))
                 SDL_SetAtomicInt(&timing_reset_requested, 1);
             break;
         case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
-            if (sdl3_window && event.display.displayID == SDL_GetDisplayForWindow(sdl3_window))
+            if (sdl3_window &&
+                event.display.displayID == SDL_GetDisplayForWindow(sdl3_window))
                 SDL_SetAtomicInt(&timing_reset_requested, 1);
             break;
 #ifndef PLATFORM_IOS
@@ -1138,7 +1148,7 @@ static void PollEvents(void) {
 #endif
     ) {
 #ifdef PE_PS5_GPU_NATIVE
-        native_quit_in_progress=true;
+        native_quit_in_progress = true;
         SDL_Log("[Native quit] stage=event-request");
 #endif
         QuitPlatform();

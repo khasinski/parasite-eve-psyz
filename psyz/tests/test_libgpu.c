@@ -137,57 +137,136 @@ ZTEST_TEARDOWN(gpu) { gpu_teardown(); }
  */
 ZTEST(gpu, interpolated_sprite_is_midpoint_without_native_vram_changes) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");if(backend&&!strcmp(backend,"1"))zskip("requires SDL GPU");
-    extern bool InitPlatform(void);if(!InitPlatform())zskip("requires SDL GPU");
-    const unsigned scales[]={2,8,2,2};
-    for(unsigned test=0;test<4;++test){
-    unsigned scale=scales[test];bool animated=test==3;
-    Psyz_VideoSetInternalResolution(scale);Psyz_VideoSetAntialiasing(test==2);
-    Psyz_VideoSetGeometryCorrection(0);Psyz_VideoSetWidescreen(0);Psyz_VideoSetDitheringMode(PSYZ_DITHER_OFF);
-    Psyz_GpuSetFrameInterpolation(1);Psyz_GpuResetInterpolation();
-    TILE tile[4]={{0}},ui={0};
-    for(unsigned i=0;i<4;++i){setTile(tile+i);setXY0(tile+i,animated?40-10*(i/2):40+21*i,30);setWH(tile+i,16,16);setRGB0(tile+i,255,0,0);}
-    setTile(&ui);setXY0(&ui,150,60);setWH(&ui,16,8);setRGB0(&ui,255,255,255);
-    if(animated){Psyz_GpuRegisterInterpolationBackgroundPair(&tile[0].r0,&tile[1].r0);Psyz_GpuRegisterInterpolationBackgroundPair(&tile[2].r0,&tile[3].r0);}
-    else Psyz_GpuRegisterInterpolationPair(&tile[0].r0,&tile[1].r0);
-    RECT clear={0,0,320,480};ClearImage(&clear,0,0,0);DrawSync(0);
-    for(unsigned i=0;i<2;++i){
-        Psyz_GpuBeginInterpolationFrame();if(animated)Psyz_GpuSetInterpolationCamera(10*i,0);
-        DRAWENV draw;SetDefDrawEnv(&draw,0,240*i,320,240);draw.isbg=0;draw.dtd=0;PutDrawEnv(&draw);
-        DrawPrim(tile+i*(animated?2:1));DrawPrim(&ui);DrawSync(0);
-    }
-    DISPENV display;SetDefDispEnv(&display,0,0,320,240);PutDispEnv(&display);SetDispMask(1);
-    int nw,nh;unsigned char *native=Psyz_VideoAllocCapturedFrame(&nw,&nh);zassert_ptr_ne(NULL,native);
-    Psyz_GpuPrepareInterpolatedPresent(240);
-    unsigned long long count=Psyz_GpuGetInterpolatedPresentCount();
-    unsigned char *images[3];int widths[3],heights[3];
-    VSync(0);images[0]=Psyz_VideoAllocRenderedFrame(&widths[0],&heights[0]);
-    VSync(0);images[1]=Psyz_VideoAllocRenderedFrame(&widths[1],&heights[1]);
-    zexpect_s32_eq(1,(int)(Psyz_GpuGetInterpolatedPresentCount()-count));
-    /* A 60 Hz display occasionally needs a third present while the original
-     * 59.94 Hz clock catches up. Never go backwards to the previous pose. */
-    for(unsigned repeat=0;repeat<2;++repeat){
-        VSync(0);int rw,rh;unsigned char *held=Psyz_VideoAllocRenderedFrame(&rw,&rh);
-        zassert_ptr_ne(NULL,held);zexpect_s32_eq(widths[1],rw);zexpect_s32_eq(heights[1],rh);
-        zexpect_s32_eq(0,memcmp(images[1],held,(size_t)rw*rh*3));free(held);
-    }
-    unsigned char *after=Psyz_VideoAllocCapturedFrame(&nw,&nh);zassert_ptr_ne(NULL,after);
-    zexpect_s32_eq(0,memcmp(native,after,(size_t)nw*nh*3));free(native);free(after);
-    SetDefDispEnv(&display,0,240,320,240);PutDispEnv(&display);Psyz_GpuPrepareInterpolatedPresent(-1);
-    VSync(0);images[2]=Psyz_VideoAllocRenderedFrame(&widths[2],&heights[2]);
-    const float positions[]={40,animated?35:50.5f,animated?30:61};
-    for(unsigned i=0;i<3;++i){zassert_ptr_ne(NULL,images[i]);zexpect_s32_eq(320*scale,widths[i]);zexpect_s32_eq(240*scale,heights[i]);
-        int left=320*scale;
-        for(unsigned y=25*scale;y<50*scale;++y)for(unsigned x=0;x<80*scale;++x){unsigned char *p=images[i]+((size_t)y*widths[i]+x)*3;if(p[0]>240&&p[1]<10&&p[2]<10&&(int)x<left)left=x;}
-        printf("Interpolation %ux AA=%u animated=%u sample %u: left=%d, expected=%d\n",scale,test==2,animated,i,left,(int)(positions[i]*scale));
-        zexpect_s32_eq((int)(positions[i]*scale),left);
-        if(i)for(unsigned y=60*scale;y<68*scale;++y)zexpect_s32_eq(0,memcmp(images[0]+((size_t)y*widths[0]+150*scale)*3,images[i]+((size_t)y*widths[i]+150*scale)*3,16*scale*3));
-    }
-    for(unsigned i=0;i<3;++i)free(images[i]);
-    /* A cut/teleport must clear motion history and the current midpoint. */
-    Psyz_GpuResetInterpolation();count=Psyz_GpuGetInterpolatedPresentCount();Psyz_GpuPrepareInterpolatedPresent(0);VSync(0);VSync(0);
-    zexpect_s32_eq(0,(int)(Psyz_GpuGetInterpolatedPresentCount()-count));
-    Psyz_GpuSetFrameInterpolation(0);Psyz_VideoSetAntialiasing(0);Psyz_VideoSetInternalResolution(1);
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (backend && !strcmp(backend, "1"))
+        zskip("requires SDL GPU");
+    extern bool InitPlatform(void);
+    if (!InitPlatform())
+        zskip("requires SDL GPU");
+    const unsigned scales[] = {2, 8, 2, 2};
+    for (unsigned test = 0; test < 4; ++test) {
+        unsigned scale = scales[test];
+        bool animated = test == 3;
+        Psyz_VideoSetInternalResolution(scale);
+        Psyz_VideoSetAntialiasing(test == 2);
+        Psyz_VideoSetGeometryCorrection(0);
+        Psyz_VideoSetWidescreen(0);
+        Psyz_VideoSetDitheringMode(PSYZ_DITHER_OFF);
+        Psyz_GpuSetFrameInterpolation(1);
+        Psyz_GpuResetInterpolation();
+        TILE tile[4] = {{0}}, ui = {0};
+        for (unsigned i = 0; i < 4; ++i) {
+            setTile(tile + i);
+            setXY0(tile + i, animated ? 40 - 10 * (i / 2) : 40 + 21 * i, 30);
+            setWH(tile + i, 16, 16);
+            setRGB0(tile + i, 255, 0, 0);
+        }
+        setTile(&ui);
+        setXY0(&ui, 150, 60);
+        setWH(&ui, 16, 8);
+        setRGB0(&ui, 255, 255, 255);
+        if (animated) {
+            Psyz_GpuRegisterInterpolationBackgroundPair(
+                &tile[0].r0, &tile[1].r0);
+            Psyz_GpuRegisterInterpolationBackgroundPair(
+                &tile[2].r0, &tile[3].r0);
+        } else
+            Psyz_GpuRegisterInterpolationPair(&tile[0].r0, &tile[1].r0);
+        RECT clear = {0, 0, 320, 480};
+        ClearImage(&clear, 0, 0, 0);
+        DrawSync(0);
+        for (unsigned i = 0; i < 2; ++i) {
+            Psyz_GpuBeginInterpolationFrame();
+            if (animated)
+                Psyz_GpuSetInterpolationCamera(10 * i, 0);
+            DRAWENV draw;
+            SetDefDrawEnv(&draw, 0, 240 * i, 320, 240);
+            draw.isbg = 0;
+            draw.dtd = 0;
+            PutDrawEnv(&draw);
+            DrawPrim(tile + i * (animated ? 2 : 1));
+            DrawPrim(&ui);
+            DrawSync(0);
+        }
+        DISPENV display;
+        SetDefDispEnv(&display, 0, 0, 320, 240);
+        PutDispEnv(&display);
+        SetDispMask(1);
+        int nw, nh;
+        unsigned char* native = Psyz_VideoAllocCapturedFrame(&nw, &nh);
+        zassert_ptr_ne(NULL, native);
+        Psyz_GpuPrepareInterpolatedPresent(240);
+        unsigned long long count = Psyz_GpuGetInterpolatedPresentCount();
+        unsigned char* images[3];
+        int widths[3], heights[3];
+        VSync(0);
+        images[0] = Psyz_VideoAllocRenderedFrame(&widths[0], &heights[0]);
+        VSync(0);
+        images[1] = Psyz_VideoAllocRenderedFrame(&widths[1], &heights[1]);
+        zexpect_s32_eq(1, (int)(Psyz_GpuGetInterpolatedPresentCount() - count));
+        /* A 60 Hz display occasionally needs a third present while the original
+         * 59.94 Hz clock catches up. Never go backwards to the previous pose.
+         */
+        for (unsigned repeat = 0; repeat < 2; ++repeat) {
+            VSync(0);
+            int rw, rh;
+            unsigned char* held = Psyz_VideoAllocRenderedFrame(&rw, &rh);
+            zassert_ptr_ne(NULL, held);
+            zexpect_s32_eq(widths[1], rw);
+            zexpect_s32_eq(heights[1], rh);
+            zexpect_s32_eq(0, memcmp(images[1], held, (size_t)rw * rh * 3));
+            free(held);
+        }
+        unsigned char* after = Psyz_VideoAllocCapturedFrame(&nw, &nh);
+        zassert_ptr_ne(NULL, after);
+        zexpect_s32_eq(0, memcmp(native, after, (size_t)nw * nh * 3));
+        free(native);
+        free(after);
+        SetDefDispEnv(&display, 0, 240, 320, 240);
+        PutDispEnv(&display);
+        Psyz_GpuPrepareInterpolatedPresent(-1);
+        VSync(0);
+        images[2] = Psyz_VideoAllocRenderedFrame(&widths[2], &heights[2]);
+        const float positions[] = {
+            40, animated ? 35 : 50.5f, animated ? 30 : 61};
+        for (unsigned i = 0; i < 3; ++i) {
+            zassert_ptr_ne(NULL, images[i]);
+            zexpect_s32_eq(320 * scale, widths[i]);
+            zexpect_s32_eq(240 * scale, heights[i]);
+            int left = 320 * scale;
+            for (unsigned y = 25 * scale; y < 50 * scale; ++y)
+                for (unsigned x = 0; x < 80 * scale; ++x) {
+                    unsigned char* p =
+                        images[i] + ((size_t)y * widths[i] + x) * 3;
+                    if (p[0] > 240 && p[1] < 10 && p[2] < 10 && (int)x < left)
+                        left = x;
+                }
+            printf("Interpolation %ux AA=%u animated=%u sample %u: left=%d, "
+                   "expected=%d\n",
+                   scale, test == 2, animated, i, left,
+                   (int)(positions[i] * scale));
+            zexpect_s32_eq((int)(positions[i] * scale), left);
+            if (i)
+                for (unsigned y = 60 * scale; y < 68 * scale; ++y)
+                    zexpect_s32_eq(
+                        0, memcmp(images[0] +
+                                      ((size_t)y * widths[0] + 150 * scale) * 3,
+                                  images[i] +
+                                      ((size_t)y * widths[i] + 150 * scale) * 3,
+                                  16 * scale * 3));
+        }
+        for (unsigned i = 0; i < 3; ++i)
+            free(images[i]);
+        /* A cut/teleport must clear motion history and the current midpoint. */
+        Psyz_GpuResetInterpolation();
+        count = Psyz_GpuGetInterpolatedPresentCount();
+        Psyz_GpuPrepareInterpolatedPresent(0);
+        VSync(0);
+        VSync(0);
+        zexpect_s32_eq(0, (int)(Psyz_GpuGetInterpolatedPresentCount() - count));
+        Psyz_GpuSetFrameInterpolation(0);
+        Psyz_VideoSetAntialiasing(0);
+        Psyz_VideoSetInternalResolution(1);
     }
 #else
     zskip("requires SDL GPU");
@@ -195,65 +274,121 @@ ZTEST(gpu, interpolated_sprite_is_midpoint_without_native_vram_changes) {
 }
 
 /* A textureless face has no UV identity. Reusing the vertex buffer for a
- * textured draw must not split its history from the textured parts beside it. */
+ * textured draw must not split its history from the textured parts beside it.
+ */
 ZTEST(gpu, untextured_geometry_keeps_interpolation_with_textured_neighbors) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend||strcmp(backend,"gpu"))zskip("requires SDL GPU");
-    const unsigned scales[]={2,8,8};
-    for(unsigned scenario=0;scenario<3;++scenario)for(unsigned wide=0;wide<2;++wide){
-        unsigned scale=scales[scenario];
-        Psyz_VideoSetInternalResolution(scale);Psyz_VideoSetAntialiasing(scenario==2);
-        Psyz_VideoSetGeometryCorrection(0);Psyz_VideoSetWidescreen(wide);
-        Psyz_VideoSetDitheringMode(PSYZ_DITHER_OFF);
-        Psyz_GpuSetFrameInterpolation(1);Psyz_GpuResetInterpolation();
-        zassert_s32_eq(1, Psyz_GpuGetFrameInterpolation());
-        zassert_s32_eq(scale, Psyz_VideoGetInternalResolution());
-        u16 white[32*16];for(unsigned i=0;i<32*16;++i)white[i]=0x7fff;
-        RECT texture={512,0,32,16};LoadImage(&texture,(u_long *)white);DrawSync(0);
-        RECT clear={0,0,320,480};ClearImage(&clear,0,0,0);DrawSync(0);
-        POLY_F4 face[2]={{0}};POLY_FT4 reference[2]={{0}},poison[2]={{0}};
-        for(unsigned i=0;i<2;++i){
-            int x=40+20*i;
-            setPolyF4(face+i);setRGB0(face+i,0,255,0);setXY4(face+i,x,30,x+16,30,x,46,x+16,46);
-            setPolyFT4(reference+i);setRGB0(reference+i,255,0,0);
-            setXY4(reference+i,x,70,x+16,70,x,86,x+16,86);
-            setUV4(reference+i,0,0,15,0,0,15,15,15);reference[i].tpage=getTPage(2,0,512,0);
-            poison[i]=reference[i];setRGB0(poison+i,0,0,255);
-            setXY4(poison+i,200,100,216,100,200,116,216,116);
-            int u=i?8:0;setUV4(poison+i,u,0,u+15,0,u,15,u+15,15);
-        }
-        Psyz_GpuRegisterInterpolationPair(&face[0].r0,&face[1].r0);
-        Psyz_GpuRegisterInterpolationPair(&reference[0].r0,&reference[1].r0);
-        for(unsigned i=0;i<2;++i){
-            Psyz_GpuBeginInterpolationFrame();
-            DRAWENV draw;SetDefDrawEnv(&draw,0,240*i,320,240);draw.isbg=0;draw.dtd=0;PutDrawEnv(&draw);
-            /* Flush leaves these UVs in the reusable vertex slot. */
-            DrawPrim(poison+i);DrawSync(0);
-            DrawPrim(face+i);DrawPrim(reference+i);DrawSync(0);
-        }
-        DISPENV display;SetDefDispEnv(&display,0,0,320,240);PutDispEnv(&display);SetDispMask(1);
-        int nw,nh;unsigned char *native=Psyz_VideoAllocCapturedFrame(&nw,&nh);zassert_ptr_ne(NULL,native);
-        Psyz_GpuPrepareInterpolatedPresent(240);
-        int red[3],green[3];
-        for(unsigned sample=0;sample<3;++sample){
-            if(sample==2){SetDefDispEnv(&display,0,240,320,240);PutDispEnv(&display);Psyz_GpuPrepareInterpolatedPresent(-1);}
-            VSync(0);int w,h;unsigned char *pixels=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,pixels);
-            zassert_s32_eq(1, h >= (int)(90 * scale));
-            red[sample]=green[sample]=w;
-            for(unsigned y=20*scale;y<90*scale;++y)for(int x=0;x<w;++x){
-                unsigned char *p=pixels+((size_t)y*w+x)*3;
-                if(p[0]>240&&p[1]<10&&p[2]<10&&x<red[sample])red[sample]=x;
-                if(p[1]>240&&p[0]<10&&p[2]<10&&x<green[sample])green[sample]=x;
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires SDL GPU");
+    const unsigned scales[] = {2, 8, 8};
+    for (unsigned scenario = 0; scenario < 3; ++scenario)
+        for (unsigned wide = 0; wide < 2; ++wide) {
+            unsigned scale = scales[scenario];
+            Psyz_VideoSetInternalResolution(scale);
+            Psyz_VideoSetAntialiasing(scenario == 2);
+            Psyz_VideoSetGeometryCorrection(0);
+            Psyz_VideoSetWidescreen(wide);
+            Psyz_VideoSetDitheringMode(PSYZ_DITHER_OFF);
+            Psyz_GpuSetFrameInterpolation(1);
+            Psyz_GpuResetInterpolation();
+            zassert_s32_eq(1, Psyz_GpuGetFrameInterpolation());
+            zassert_s32_eq(scale, Psyz_VideoGetInternalResolution());
+            u16 white[32 * 16];
+            for (unsigned i = 0; i < 32 * 16; ++i)
+                white[i] = 0x7fff;
+            RECT texture = {512, 0, 32, 16};
+            LoadImage(&texture, (u_long*)white);
+            DrawSync(0);
+            RECT clear = {0, 0, 320, 480};
+            ClearImage(&clear, 0, 0, 0);
+            DrawSync(0);
+            POLY_F4 face[2] = {{0}};
+            POLY_FT4 reference[2] = {{0}}, poison[2] = {{0}};
+            for (unsigned i = 0; i < 2; ++i) {
+                int x = 40 + 20 * i;
+                setPolyF4(face + i);
+                setRGB0(face + i, 0, 255, 0);
+                setXY4(face + i, x, 30, x + 16, 30, x, 46, x + 16, 46);
+                setPolyFT4(reference + i);
+                setRGB0(reference + i, 255, 0, 0);
+                setXY4(reference + i, x, 70, x + 16, 70, x, 86, x + 16, 86);
+                setUV4(reference + i, 0, 0, 15, 0, 0, 15, 15, 15);
+                reference[i].tpage = getTPage(2, 0, 512, 0);
+                poison[i] = reference[i];
+                setRGB0(poison + i, 0, 0, 255);
+                setXY4(poison + i, 200, 100, 216, 100, 200, 116, 216, 116);
+                int u = i ? 8 : 0;
+                setUV4(poison + i, u, 0, u + 15, 0, u, 15, u + 15, 15);
             }
-            printf("Untextured interpolation %ux AA=%u wide=%u sample=%u red=%d green=%d\n",scale,scenario==2,wide,sample,red[sample],green[sample]);
-            zexpect_s32_eq(red[sample],green[sample]);free(pixels);
+            Psyz_GpuRegisterInterpolationPair(&face[0].r0, &face[1].r0);
+            Psyz_GpuRegisterInterpolationPair(
+                &reference[0].r0, &reference[1].r0);
+            for (unsigned i = 0; i < 2; ++i) {
+                Psyz_GpuBeginInterpolationFrame();
+                DRAWENV draw;
+                SetDefDrawEnv(&draw, 0, 240 * i, 320, 240);
+                draw.isbg = 0;
+                draw.dtd = 0;
+                PutDrawEnv(&draw);
+                /* Flush leaves these UVs in the reusable vertex slot. */
+                DrawPrim(poison + i);
+                DrawSync(0);
+                DrawPrim(face + i);
+                DrawPrim(reference + i);
+                DrawSync(0);
+            }
+            DISPENV display;
+            SetDefDispEnv(&display, 0, 0, 320, 240);
+            PutDispEnv(&display);
+            SetDispMask(1);
+            int nw, nh;
+            unsigned char* native = Psyz_VideoAllocCapturedFrame(&nw, &nh);
+            zassert_ptr_ne(NULL, native);
+            Psyz_GpuPrepareInterpolatedPresent(240);
+            int red[3], green[3];
+            for (unsigned sample = 0; sample < 3; ++sample) {
+                if (sample == 2) {
+                    SetDefDispEnv(&display, 0, 240, 320, 240);
+                    PutDispEnv(&display);
+                    Psyz_GpuPrepareInterpolatedPresent(-1);
+                }
+                VSync(0);
+                int w, h;
+                unsigned char* pixels = Psyz_VideoAllocRenderedFrame(&w, &h);
+                zassert_ptr_ne(NULL, pixels);
+                zassert_s32_eq(1, h >= (int)(90 * scale));
+                red[sample] = green[sample] = w;
+                for (unsigned y = 20 * scale; y < 90 * scale; ++y)
+                    for (int x = 0; x < w; ++x) {
+                        unsigned char* p = pixels + ((size_t)y * w + x) * 3;
+                        if (p[0] > 240 && p[1] < 10 && p[2] < 10 &&
+                            x < red[sample])
+                            red[sample] = x;
+                        if (p[1] > 240 && p[0] < 10 && p[2] < 10 &&
+                            x < green[sample])
+                            green[sample] = x;
+                    }
+                printf("Untextured interpolation %ux AA=%u wide=%u sample=%u "
+                       "red=%d green=%d\n",
+                       scale, scenario == 2, wide, sample, red[sample],
+                       green[sample]);
+                zexpect_s32_eq(red[sample], green[sample]);
+                free(pixels);
+            }
+            zexpect_s32_eq(1, red[0] < red[1] && red[1] < red[2]);
+            SetDefDispEnv(&display, 0, 0, 320, 240);
+            PutDispEnv(&display);
+            unsigned char* after = Psyz_VideoAllocCapturedFrame(&nw, &nh);
+            zassert_ptr_ne(NULL, after);
+            zexpect_s32_eq(0, memcmp(native, after, (size_t)nw * nh * 3));
+            free(native);
+            free(after);
+            Psyz_GpuSetFrameInterpolation(0);
+            Psyz_VideoSetAntialiasing(0);
+            Psyz_VideoSetWidescreen(0);
+            Psyz_VideoSetInternalResolution(1);
         }
-        zexpect_s32_eq(1,red[0]<red[1]&&red[1]<red[2]);
-        SetDefDispEnv(&display,0,0,320,240);PutDispEnv(&display);
-        unsigned char *after=Psyz_VideoAllocCapturedFrame(&nw,&nh);zassert_ptr_ne(NULL,after);
-        zexpect_s32_eq(0,memcmp(native,after,(size_t)nw*nh*3));free(native);free(after);
-        Psyz_GpuSetFrameInterpolation(0);Psyz_VideoSetAntialiasing(0);Psyz_VideoSetWidescreen(0);Psyz_VideoSetInternalResolution(1);
-    }
 #else
     zskip("requires SDL GPU");
 #endif
@@ -261,36 +396,72 @@ ZTEST(gpu, untextured_geometry_keeps_interpolation_with_textured_neighbors) {
 
 ZTEST(gpu, interpolated_widescreen_capture_keeps_midpoint) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))zskip("requires SDL GPU");
-    Psyz_VideoSetInternalResolution(2);Psyz_VideoSetWidescreen(1);
-    Psyz_GpuSetFrameInterpolation(1);Psyz_GpuResetInterpolation();
-    TILE tiles[2]={{0}};
-    for(unsigned i=0;i<2;++i){setTile(tiles+i);setXY0(tiles+i,40+20*i,30);setWH(tiles+i,16,16);setRGB0(tiles+i,255,0,0);}
-    Psyz_GpuRegisterInterpolationPair(&tiles[0].r0,&tiles[1].r0);
-    RECT clear={0,0,320,480};ClearImage(&clear,0,0,0);DrawSync(0);
-    for(unsigned i=0;i<2;++i){
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires SDL GPU");
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_VideoSetWidescreen(1);
+    Psyz_GpuSetFrameInterpolation(1);
+    Psyz_GpuResetInterpolation();
+    TILE tiles[2] = {{0}};
+    for (unsigned i = 0; i < 2; ++i) {
+        setTile(tiles + i);
+        setXY0(tiles + i, 40 + 20 * i, 30);
+        setWH(tiles + i, 16, 16);
+        setRGB0(tiles + i, 255, 0, 0);
+    }
+    Psyz_GpuRegisterInterpolationPair(&tiles[0].r0, &tiles[1].r0);
+    RECT clear = {0, 0, 320, 480};
+    ClearImage(&clear, 0, 0, 0);
+    DrawSync(0);
+    for (unsigned i = 0; i < 2; ++i) {
         Psyz_GpuBeginInterpolationFrame();
-        DRAWENV draw;SetDefDrawEnv(&draw,0,240*i,320,240);draw.isbg=0;draw.dtd=0;PutDrawEnv(&draw);
-        DrawPrim(tiles+i);DrawSync(0);
+        DRAWENV draw;
+        SetDefDrawEnv(&draw, 0, 240 * i, 320, 240);
+        draw.isbg = 0;
+        draw.dtd = 0;
+        PutDrawEnv(&draw);
+        DrawPrim(tiles + i);
+        DrawSync(0);
     }
-    DISPENV display;SetDefDispEnv(&display,0,0,320,240);PutDispEnv(&display);SetDispMask(1);
-    int nw,nh;unsigned char *native=Psyz_VideoAllocCapturedFrame(&nw,&nh);zassert_ptr_ne(NULL,native);
+    DISPENV display;
+    SetDefDispEnv(&display, 0, 0, 320, 240);
+    PutDispEnv(&display);
+    SetDispMask(1);
+    int nw, nh;
+    unsigned char* native = Psyz_VideoAllocCapturedFrame(&nw, &nh);
+    zassert_ptr_ne(NULL, native);
     Psyz_GpuPrepareInterpolatedPresent(240);
-    unsigned char *images[2];int widths[2],heights[2];
-    for(unsigned i=0;i<2;++i){
-        VSync(0);unsigned long long count=Psyz_GpuGetInterpolatedPresentCount();
-        images[i]=Psyz_VideoAllocRenderedFrame(&widths[i],&heights[i]);zassert_ptr_ne(NULL,images[i]);
-        int rw,rh;unsigned char *again=Psyz_VideoAllocRenderedFrame(&rw,&rh);zassert_ptr_ne(NULL,again);
-        zassert_s32_eq(widths[i],rw);zassert_s32_eq(heights[i],rh);
-        zassert_s32_eq(0,memcmp(images[i],again,(size_t)rw*rh*3));free(again);
-        zassert_s32_eq(1,Psyz_GpuGetInterpolatedPresentCount()==count);
+    unsigned char* images[2];
+    int widths[2], heights[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        VSync(0);
+        unsigned long long count = Psyz_GpuGetInterpolatedPresentCount();
+        images[i] = Psyz_VideoAllocRenderedFrame(&widths[i], &heights[i]);
+        zassert_ptr_ne(NULL, images[i]);
+        int rw, rh;
+        unsigned char* again = Psyz_VideoAllocRenderedFrame(&rw, &rh);
+        zassert_ptr_ne(NULL, again);
+        zassert_s32_eq(widths[i], rw);
+        zassert_s32_eq(heights[i], rh);
+        zassert_s32_eq(0, memcmp(images[i], again, (size_t)rw * rh * 3));
+        free(again);
+        zassert_s32_eq(1, Psyz_GpuGetInterpolatedPresentCount() == count);
     }
-    zassert_s32_eq(widths[0],widths[1]);zassert_s32_eq(heights[0],heights[1]);
-    zassert_s32_eq(1,memcmp(images[0],images[1],(size_t)widths[0]*heights[0]*3)!=0);
-    unsigned char *after=Psyz_VideoAllocCapturedFrame(&nw,&nh);zassert_ptr_ne(NULL,after);
-    zassert_s32_eq(0,memcmp(native,after,(size_t)nw*nh*3));free(native);free(after);
-    free(images[0]);free(images[1]);Psyz_GpuSetFrameInterpolation(0);
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetInternalResolution(1);
+    zassert_s32_eq(widths[0], widths[1]);
+    zassert_s32_eq(heights[0], heights[1]);
+    zassert_s32_eq(1, memcmp(images[0], images[1],
+                             (size_t)widths[0] * heights[0] * 3) != 0);
+    unsigned char* after = Psyz_VideoAllocCapturedFrame(&nw, &nh);
+    zassert_ptr_ne(NULL, after);
+    zassert_s32_eq(0, memcmp(native, after, (size_t)nw * nh * 3));
+    free(native);
+    free(after);
+    free(images[0]);
+    free(images[1]);
+    Psyz_GpuSetFrameInterpolation(0);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetInternalResolution(1);
 #else
     zskip("requires SDL GPU");
 #endif
@@ -649,17 +820,22 @@ ZTEST(gpu, vram_copy_follows_uploads_fills_and_copies) {
 }
 
 #ifdef PSYZ_TEST_SDL_GPU
-static int TestSpriteAtlasCommand(const u_long *words,int count,void *unused) {
-    (void)unused;if(count<3)return -1;
-    Psyz_GpuSelectSpriteAtlas((uint64_t)(u32)words[1]|((uint64_t)(u32)words[2]<<32),(u32)words[0]&0xffffff);
+static int TestSpriteAtlasCommand(
+    const u_long* words, int count, void* unused) {
+    (void)unused;
+    if (count < 3)
+        return -1;
+    Psyz_GpuSelectSpriteAtlas(
+        (uint64_t)(u32)words[1] | ((uint64_t)(u32)words[2] << 32),
+        (u32)words[0] & 0xffffff);
     return 3;
 }
 #endif
 
 ZTEST(gpu, movie_frame_replaces_only_its_display_page) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *path = "movie-frame-test.bmp";
-    SDL_Surface *surface = SDL_CreateSurface(640, 480, SDL_PIXELFORMAT_RGBA32);
+    const char* path = "movie-frame-test.bmp";
+    SDL_Surface* surface = SDL_CreateSurface(640, 480, SDL_PIXELFORMAT_RGBA32);
     zassert_ptr_ne(NULL, surface);
     SDL_FillSurfaceRect(surface, NULL, SDL_MapSurfaceRGB(surface, 255, 0, 0));
     zassert_s32_eq(1, SDL_SaveBMP(surface, path));
@@ -674,7 +850,7 @@ ZTEST(gpu, movie_frame_replaces_only_its_display_page) {
     zassert_s32_eq(1, Psyz_VideoSetMovieFrame(0, path));
     remove(path);
     int width, height;
-    unsigned char *pixels = Psyz_VideoAllocRenderedFrame(&width, &height);
+    unsigned char* pixels = Psyz_VideoAllocRenderedFrame(&width, &height);
     zassert_ptr_ne(NULL, pixels);
     zassert_s32_eq(640, width);
     zassert_s32_eq(480, height);
@@ -699,38 +875,80 @@ ZTEST(gpu, movie_frame_replaces_only_its_display_page) {
 
 ZTEST(gpu, rgb24_hd_backdrop_preserves_native_ui_and_vram) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend = getenv("PSYZ_HEADLESS");
+    const char* backend = getenv("PSYZ_HEADLESS");
     if (!backend || strcmp(backend, "gpu"))
         zskip("requires the SDL GPU renderer");
-    unsigned char *reference=malloc(320*240*3),*native=malloc(320*240*3);
-    zassert_ptr_ne(NULL,reference);zassert_ptr_ne(NULL,native);
-    for(unsigned i=0;i<320*240;++i){reference[i*3]=10;reference[i*3+1]=20;reference[i*3+2]=30;}
-    memcpy(native,reference,320*240*3);native[(120*320+160)*3]=200;native[(120*320+160)*3+1]=100;native[(120*320+160)*3+2]=50;
-    SDL_Surface *image=SDL_CreateSurface(1024,576,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,image);
-    SDL_FillSurfaceRect(image,NULL,SDL_MapSurfaceRGB(image,70,90,120));
-    char path[512];snprintf(path,sizeof(path),"%spsyz-title-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    zassert_s32_eq(1,SDL_SavePNG(image,path));SDL_DestroySurface(image);
-    DISPENV display;SetDefDispEnv(&display,0,0,320,240);display.isrgb24=1;PutDispEnv(&display);SetDispMask(1);
-    RECT upload={0,0,480,240};LoadImage(&upload,(u_long *)native);DrawSync(0);
-    int w,h;unsigned char *original=Psyz_VideoAllocCapturedFrame(&w,&h);zassert_ptr_ne(NULL,original);
-    zassert_s32_eq(320,w);zassert_s32_eq(240,h);
-    zassert_s32_eq(1,Psyz_VideoSetRgb24Backdrop(path,reference,320,240,0,0));
-    zassert_s32_eq(-1,Psyz_VideoSetRgb24Backdrop(path,reference,320,240,0x7fffffff,0));
-    zassert_s32_eq(-1,Psyz_VideoSetRgb24Backdrop(path,reference,320,240,0,-1));
-    SDL_RemovePath(path);
-    for(int wide=0;wide<2;++wide){
-        Psyz_VideoSetWidescreen(wide);unsigned char *pixels=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,pixels);
-        zassert_s32_eq(480,h);zassert_s32_eq(wide?854:640,w);
-        const unsigned char background[3]={70,90,120},ui[3]={200,100,50};
-        zassert_s32_eq(0,memcmp(pixels,background,3));
-        unsigned x=(w-640)/2+320;zassert_s32_eq(0,memcmp(pixels+(240*w+x)*3,ui,3));free(pixels);
-        unsigned char *after=Psyz_VideoAllocCapturedFrame(&w,&h);zassert_ptr_ne(NULL,after);
-        zassert_s32_eq(320,w);zassert_s32_eq(240,h);zassert_s32_eq(0,memcmp(original,after,320*240*3));free(after);
+    unsigned char *reference = malloc(320 * 240 * 3),
+                  *native = malloc(320 * 240 * 3);
+    zassert_ptr_ne(NULL, reference);
+    zassert_ptr_ne(NULL, native);
+    for (unsigned i = 0; i < 320 * 240; ++i) {
+        reference[i * 3] = 10;
+        reference[i * 3 + 1] = 20;
+        reference[i * 3 + 2] = 30;
     }
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetRgb24Backdrop(NULL,NULL,0,0,0,0);
-    unsigned char *restored=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,restored);
-    zassert_s32_eq(320,w);zassert_s32_eq(240,h);zassert_s32_eq(0,memcmp(original,restored,320*240*3));
-    free(restored);free(original);free(reference);free(native);
+    memcpy(native, reference, 320 * 240 * 3);
+    native[(120 * 320 + 160) * 3] = 200;
+    native[(120 * 320 + 160) * 3 + 1] = 100;
+    native[(120 * 320 + 160) * 3 + 2] = 50;
+    SDL_Surface* image = SDL_CreateSurface(1024, 576, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, image);
+    SDL_FillSurfaceRect(image, NULL, SDL_MapSurfaceRGB(image, 70, 90, 120));
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-title-%llu.png", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    zassert_s32_eq(1, SDL_SavePNG(image, path));
+    SDL_DestroySurface(image);
+    DISPENV display;
+    SetDefDispEnv(&display, 0, 0, 320, 240);
+    display.isrgb24 = 1;
+    PutDispEnv(&display);
+    SetDispMask(1);
+    RECT upload = {0, 0, 480, 240};
+    LoadImage(&upload, (u_long*)native);
+    DrawSync(0);
+    int w, h;
+    unsigned char* original = Psyz_VideoAllocCapturedFrame(&w, &h);
+    zassert_ptr_ne(NULL, original);
+    zassert_s32_eq(320, w);
+    zassert_s32_eq(240, h);
+    zassert_s32_eq(
+        1, Psyz_VideoSetRgb24Backdrop(path, reference, 320, 240, 0, 0));
+    zassert_s32_eq(-1, Psyz_VideoSetRgb24Backdrop(
+                           path, reference, 320, 240, 0x7fffffff, 0));
+    zassert_s32_eq(
+        -1, Psyz_VideoSetRgb24Backdrop(path, reference, 320, 240, 0, -1));
+    SDL_RemovePath(path);
+    for (int wide = 0; wide < 2; ++wide) {
+        Psyz_VideoSetWidescreen(wide);
+        unsigned char* pixels = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, pixels);
+        zassert_s32_eq(480, h);
+        zassert_s32_eq(wide ? 854 : 640, w);
+        const unsigned char background[3] = {70, 90, 120},
+                            ui[3] = {200, 100, 50};
+        zassert_s32_eq(0, memcmp(pixels, background, 3));
+        unsigned x = (w - 640) / 2 + 320;
+        zassert_s32_eq(0, memcmp(pixels + (240 * w + x) * 3, ui, 3));
+        free(pixels);
+        unsigned char* after = Psyz_VideoAllocCapturedFrame(&w, &h);
+        zassert_ptr_ne(NULL, after);
+        zassert_s32_eq(320, w);
+        zassert_s32_eq(240, h);
+        zassert_s32_eq(0, memcmp(original, after, 320 * 240 * 3));
+        free(after);
+    }
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetRgb24Backdrop(NULL, NULL, 0, 0, 0, 0);
+    unsigned char* restored = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, restored);
+    zassert_s32_eq(320, w);
+    zassert_s32_eq(240, h);
+    zassert_s32_eq(0, memcmp(original, restored, 320 * 240 * 3));
+    free(restored);
+    free(original);
+    free(reference);
+    free(native);
 #else
     zskip("requires the SDL GPU renderer");
 #endif
@@ -738,63 +956,121 @@ ZTEST(gpu, rgb24_hd_backdrop_preserves_native_ui_and_vram) {
 
 ZTEST(gpu, scaled_widescreen_keeps_native_readback) {
 #if defined(__psyz) && !defined(__PSP__)
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))return;
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
-    RECT area={0,0,320,224};
-    u16 *baseline=calloc(320*224,sizeof(u16)),*native=calloc(320*224,sizeof(u16));
-    zassert_ptr_ne(NULL,baseline);zassert_ptr_ne(NULL,native);
-    const int spans[][2]={{-56,376},{0,512},{-192,320}};
-    for(unsigned scale=2;scale<=3;++scale)for(unsigned clipping=0;clipping<2;++clipping)
-    for(unsigned sample=0;sample<3;++sample)for(int wide=0;wide<2;++wide){
-        Psyz_VideoSetInternalResolution(scale);
-        draw.clip=clipping?(RECT){24,40,184,80}:(RECT){0,0,320,224};PutDrawEnv(&draw);
-        Psyz_VideoSetWidescreen(wide);
-        Psyz_VideoSetWidescreenPictureShifted(0,spans[sample][0],spans[sample][1],.125f,.25f,352);
-        ClearImage(&area,16,24,32);DrawSync(0);
-        TILE tile={0};setTile(&tile);setXY0(&tile,32,48);setWH(&tile,32,24);setRGB0(&tile,200,48,80);
-        DrawPrim(&tile);
-        POLY_G3 triangle={0};setPolyG3(&triangle);setXY3(&triangle,180,40,232,72,192,120);
-        setRGB0(&triangle,248,64,32);setRGB1(&triangle,32,248,64);setRGB2(&triangle,64,32,248);
-        DrawPrim(&triangle);DrawSync(0);
-        StoreImage(&area,(u_long *)(wide?native:baseline));DrawSync(0);
-        if(wide)zassert_s32_eq(0,memcmp(baseline,native,320*224*sizeof(u16)));
-    }
-    free(baseline);free(native);Psyz_VideoSetWidescreen(0);
-    Psyz_VideoSetWidescreenPicture(0,0,0);Psyz_VideoSetInternalResolution(1);
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    RECT area = {0, 0, 320, 224};
+    u16 *baseline = calloc(320 * 224, sizeof(u16)),
+        *native = calloc(320 * 224, sizeof(u16));
+    zassert_ptr_ne(NULL, baseline);
+    zassert_ptr_ne(NULL, native);
+    const int spans[][2] = {{-56, 376}, {0, 512}, {-192, 320}};
+    for (unsigned scale = 2; scale <= 3; ++scale)
+        for (unsigned clipping = 0; clipping < 2; ++clipping)
+            for (unsigned sample = 0; sample < 3; ++sample)
+                for (int wide = 0; wide < 2; ++wide) {
+                    Psyz_VideoSetInternalResolution(scale);
+                    draw.clip = clipping ? (RECT){24, 40, 184, 80}
+                                         : (RECT){0, 0, 320, 224};
+                    PutDrawEnv(&draw);
+                    Psyz_VideoSetWidescreen(wide);
+                    Psyz_VideoSetWidescreenPictureShifted(
+                        0, spans[sample][0], spans[sample][1], .125f, .25f,
+                        352);
+                    ClearImage(&area, 16, 24, 32);
+                    DrawSync(0);
+                    TILE tile = {0};
+                    setTile(&tile);
+                    setXY0(&tile, 32, 48);
+                    setWH(&tile, 32, 24);
+                    setRGB0(&tile, 200, 48, 80);
+                    DrawPrim(&tile);
+                    POLY_G3 triangle = {0};
+                    setPolyG3(&triangle);
+                    setXY3(&triangle, 180, 40, 232, 72, 192, 120);
+                    setRGB0(&triangle, 248, 64, 32);
+                    setRGB1(&triangle, 32, 248, 64);
+                    setRGB2(&triangle, 64, 32, 248);
+                    DrawPrim(&triangle);
+                    DrawSync(0);
+                    StoreImage(&area, (u_long*)(wide ? native : baseline));
+                    DrawSync(0);
+                    if (wide)
+                        zassert_s32_eq(0, memcmp(baseline, native,
+                                                 320 * 224 * sizeof(u16)));
+                }
+    free(baseline);
+    free(native);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #endif
 }
 
 ZTEST(gpu, widescreen_picture_bounds_do_not_rescale_native_content) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");
-    if(!backend || strcmp(backend,"gpu"))zskip("requires SDL GPU presentation");
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
-    Psyz_VideoSetWidescreen(1);Psyz_VideoSetGeometryCorrection(0);
-    const int scales[]={2,4,7,8};RECT area={0,0,320,224};
-    for(unsigned s=0;s<sizeof(scales)/sizeof(scales[0]);++s){
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires SDL GPU presentation");
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetWidescreen(1);
+    Psyz_VideoSetGeometryCorrection(0);
+    const int scales[] = {2, 4, 7, 8};
+    RECT area = {0, 0, 320, 224};
+    for (unsigned s = 0; s < sizeof(scales) / sizeof(scales[0]); ++s) {
         Psyz_VideoSetInternalResolution(scales[s]);
-        ClearImage(&area,16,24,32);
-        for(int x=0;x<320;x+=16){
-            TILE tile={0};setTile(&tile);setXY0(&tile,x,24);setWH(&tile,16,176);
-            setRGB0(&tile,(x*13+31)&255,(x*7+63)&255,(x*3+127)&255);DrawPrim(&tile);
+        ClearImage(&area, 16, 24, 32);
+        for (int x = 0; x < 320; x += 16) {
+            TILE tile = {0};
+            setTile(&tile);
+            setXY0(&tile, x, 24);
+            setWH(&tile, 16, 176);
+            setRGB0(&tile, (x * 13 + 31) & 255, (x * 7 + 63) & 255,
+                    (x * 3 + 127) & 255);
+            DrawPrim(&tile);
         }
         DrawSync(0);
-        Psyz_VideoSetWidescreenPicture(0,0,320);
-        int w,h,ow,oh;u8 *narrow=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,narrow);
-        Psyz_VideoSetWidescreenPicture(0,-56,376);
-        u8 *wide=Psyz_VideoAllocRenderedFrame(&ow,&oh);zassert_ptr_ne(NULL,wide);
-        zassert_s32_eq(w,ow);zassert_s32_eq(h,oh);
-        int left=(w-320*scales[s]+1)/2+2,right=(w+320*scales[s])/2-2;
-        unsigned bright=0;
-        for(int y=0;y<h;++y){
-            for(int x=left;x<right;++x)bright+=narrow[((size_t)y*w+x)*3]>64;
-            zassert_s32_eq(0,memcmp(narrow+((size_t)y*w+left)*3,wide+((size_t)y*w+left)*3,(size_t)(right-left)*3));
+        Psyz_VideoSetWidescreenPicture(0, 0, 320);
+        int w, h, ow, oh;
+        u8* narrow = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, narrow);
+        Psyz_VideoSetWidescreenPicture(0, -56, 376);
+        u8* wide = Psyz_VideoAllocRenderedFrame(&ow, &oh);
+        zassert_ptr_ne(NULL, wide);
+        zassert_s32_eq(w, ow);
+        zassert_s32_eq(h, oh);
+        int left = (w - 320 * scales[s] + 1) / 2 + 2,
+            right = (w + 320 * scales[s]) / 2 - 2;
+        unsigned bright = 0;
+        for (int y = 0; y < h; ++y) {
+            for (int x = left; x < right; ++x)
+                bright += narrow[((size_t)y * w + x) * 3] > 64;
+            zassert_s32_eq(0, memcmp(narrow + ((size_t)y * w + left) * 3,
+                                     wide + ((size_t)y * w + left) * 3,
+                                     (size_t)(right - left) * 3));
         }
-        zassert_s32_eq(1,bright>1000);free(narrow);free(wide);
+        zassert_s32_eq(1, bright > 1000);
+        free(narrow);
+        free(wide);
     }
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetWidescreenPicture(0,0,0);Psyz_VideoSetInternalResolution(1);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #else
     zskip("requires SDL GPU presentation");
 #endif
@@ -802,58 +1078,111 @@ ZTEST(gpu, widescreen_picture_bounds_do_not_rescale_native_content) {
 
 ZTEST(gpu, widescreen_margin_color_is_independent_of_atlas_slot) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))zskip("requires SDL GPU atlases");
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires SDL GPU atlases");
     Psyz_GpuResetSpriteAtlases();
-    const uint64_t key=UINT64_C(0x7a73123400000000);
-    char path[512],filler_path[512];
-    snprintf(path,sizeof(path),"%spsyz-margin-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    snprintf(filler_path,sizeof(filler_path),"%s.filler.png",path);
-    SDL_Surface *image=SDL_CreateSurface(68,136,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,image);
-    for(int y=0;y<136;++y)for(int x=0;x<68;++x){
-        int sx=x<2?0:x>65?63:x-2,sy=y%68;sy=sy<2?0:sy>65?63:sy-2;
-        u8 *p=(u8 *)image->pixels+y*image->pitch+x*4;
-        p[0]=(u8)(sx*37+sy*19);p[1]=(u8)(sx*11+sy*53);p[2]=(u8)(sx*71+sy*7);p[3]=255;
-    }
-    zassert_s32_eq(1,SDL_SavePNG(image,path));SDL_DestroySurface(image);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key,path));
+    const uint64_t key = UINT64_C(0x7a73123400000000);
+    char path[512], filler_path[512];
+    snprintf(path, sizeof(path), "%spsyz-margin-%llu.png", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    snprintf(filler_path, sizeof(filler_path), "%s.filler.png", path);
+    SDL_Surface* image = SDL_CreateSurface(68, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, image);
+    for (int y = 0; y < 136; ++y)
+        for (int x = 0; x < 68; ++x) {
+            int sx = x < 2 ? 0 : x > 65 ? 63 : x - 2, sy = y % 68;
+            sy = sy < 2 ? 0 : sy > 65 ? 63 : sy - 2;
+            u8* p = (u8*)image->pixels + y * image->pitch + x * 4;
+            p[0] = (u8)(sx * 37 + sy * 19);
+            p[1] = (u8)(sx * 11 + sy * 53);
+            p[2] = (u8)(sx * 71 + sy * 7);
+            p[3] = 255;
+        }
+    zassert_s32_eq(1, SDL_SavePNG(image, path));
+    SDL_DestroySurface(image);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key, path));
     // Place the identical second material near the far edge of the large GPU
     // atlas. Interpolating absolute normalized UVs used to change its colors.
-    image=SDL_CreateSurface(4*68,59*136,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,image);
-    SDL_FillSurfaceRect(image,NULL,SDL_MapSurfaceRGB(image,0,0,0));
-    zassert_s32_eq(1,SDL_SavePNG(image,filler_path));SDL_DestroySurface(image);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+1,filler_path));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+2,path));SDL_RemovePath(path);SDL_RemovePath(filler_path);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
-    Psyz_GpuSetSpriteAtlasesEnabled(1);Psyz_VideoSetWidescreenPicture(0,-56,432);
-    const int scales[]={2,4,7,8};RECT area={0,0,320,224};
-    for(unsigned s=0;s<sizeof(scales)/sizeof(scales[0]);++s)for(int wide=0;wide<2;++wide){
-        Psyz_VideoSetInternalResolution(scales[s]);Psyz_VideoSetWidescreen(wide);
-        u8 *reference=NULL;int rw=0,rh=0;
-        for(unsigned variant=0;variant<2;++variant){
-            ClearImage(&area,16,24,32);DrawSync(0);
-            struct {u_long address,length;u32 words[7];} packet={0};
-            uint64_t material=key+variant*2;
-            packet.length=7;packet.words[0]=0xF7800000;packet.words[1]=(u32)material;packet.words[2]=(u32)(material>>32);
-            packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;packet.words[5]=(u16)-32|(16u<<16);
-            termPrim(&packet);DrawOTag((OT_TYPE *)&packet);DrawSync(0);
-            int w,h;u8 *pixels=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,pixels);
-            if(wide){
-                unsigned bright=0;int margin=(w-320*scales[s])/2;
-                for(int y=0;y<h;++y)for(int x=0;x<margin;++x){
-                    const u8 *p=pixels+((size_t)y*w+x)*3;
-                    bright+=p[0]>120 && p[1]>120 && p[2]>60;
+    image = SDL_CreateSurface(4 * 68, 59 * 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, image);
+    SDL_FillSurfaceRect(image, NULL, SDL_MapSurfaceRGB(image, 0, 0, 0));
+    zassert_s32_eq(1, SDL_SavePNG(image, filler_path));
+    SDL_DestroySurface(image);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 1, filler_path));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 2, path));
+    SDL_RemovePath(path);
+    SDL_RemovePath(filler_path);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    Psyz_VideoSetWidescreenPicture(0, -56, 432);
+    const int scales[] = {2, 4, 7, 8};
+    RECT area = {0, 0, 320, 224};
+    for (unsigned s = 0; s < sizeof(scales) / sizeof(scales[0]); ++s)
+        for (int wide = 0; wide < 2; ++wide) {
+            Psyz_VideoSetInternalResolution(scales[s]);
+            Psyz_VideoSetWidescreen(wide);
+            u8* reference = NULL;
+            int rw = 0, rh = 0;
+            for (unsigned variant = 0; variant < 2; ++variant) {
+                ClearImage(&area, 16, 24, 32);
+                DrawSync(0);
+                struct {
+                    u_long address, length;
+                    u32 words[7];
+                } packet = {0};
+                uint64_t material = key + variant * 2;
+                packet.length = 7;
+                packet.words[0] = 0xF7800000;
+                packet.words[1] = (u32)material;
+                packet.words[2] = (u32)(material >> 32);
+                packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+                packet.words[4] = 0x7c808080;
+                packet.words[5] = (u16)-32 | (16u << 16);
+                termPrim(&packet);
+                DrawOTag((OT_TYPE*)&packet);
+                DrawSync(0);
+                int w, h;
+                u8* pixels = Psyz_VideoAllocRenderedFrame(&w, &h);
+                zassert_ptr_ne(NULL, pixels);
+                if (wide) {
+                    unsigned bright = 0;
+                    int margin = (w - 320 * scales[s]) / 2;
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < margin; ++x) {
+                            const u8* p = pixels + ((size_t)y * w + x) * 3;
+                            bright += p[0] > 120 && p[1] > 120 && p[2] > 60;
+                        }
+                    zassert_s32_eq(1, bright > (unsigned)scales[s] * 16);
                 }
-                zassert_s32_eq(1,bright>(unsigned)scales[s]*16);
+                if (!variant) {
+                    reference = pixels;
+                    rw = w;
+                    rh = h;
+                } else {
+                    zassert_s32_eq(rw, w);
+                    zassert_s32_eq(rh, h);
+                    zassert_s32_eq(
+                        0, memcmp(reference, pixels, (size_t)w * h * 3));
+                    free(pixels);
+                }
             }
-            if(!variant){reference=pixels;rw=w;rh=h;}
-            else{zassert_s32_eq(rw,w);zassert_s32_eq(rh,h);zassert_s32_eq(0,memcmp(reference,pixels,(size_t)w*h*3));free(pixels);}
+            free(reference);
         }
-        free(reference);
-    }
-    Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetWidescreenPicture(0,0,0);Psyz_VideoSetInternalResolution(1);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #else
     zskip("requires SDL GPU atlases");
 #endif
@@ -861,72 +1190,162 @@ ZTEST(gpu, widescreen_margin_color_is_independent_of_atlas_slot) {
 
 ZTEST(gpu, widescreen_hd_extension_is_display_only) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend = getenv("PSYZ_HEADLESS");
+    const char* backend = getenv("PSYZ_HEADLESS");
     if (!backend || strcmp(backend, "gpu"))
         zskip("requires the SDL GPU renderer");
-    SDL_Surface *image=SDL_CreateSurface(68,136,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,image);
-    SDL_FillSurfaceRect(image,NULL,SDL_MapSurfaceRGB(image,240,80,40));
-    SDL_Rect reference_half={0,68,68,68};
-    SDL_FillSurfaceRect(image,&reference_half,SDL_MapSurfaceRGBA(image,0,0,0,0));
-    char path[512];snprintf(path,sizeof(path),"%spsyz-wide-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    zassert_s32_eq(1,SDL_SavePNG(image,path));SDL_DestroySurface(image);
-    const uint64_t key=UINT64_C(0x89abcdef01234567);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key,path));SDL_RemovePath(path);
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
+    SDL_Surface* image = SDL_CreateSurface(68, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, image);
+    SDL_FillSurfaceRect(image, NULL, SDL_MapSurfaceRGB(image, 240, 80, 40));
+    SDL_Rect reference_half = {0, 68, 68, 68};
+    SDL_FillSurfaceRect(
+        image, &reference_half, SDL_MapSurfaceRGBA(image, 0, 0, 0, 0));
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-wide-%llu.png", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    zassert_s32_eq(1, SDL_SavePNG(image, path));
+    SDL_DestroySurface(image);
+    const uint64_t key = UINT64_C(0x89abcdef01234567);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key, path));
+    SDL_RemovePath(path);
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
     Psyz_VideoSetInternalResolution(2);
-    RECT area={0,0,320,224};u16 *baseline=calloc(320*224,sizeof(u16)),*native=calloc(320*224,sizeof(u16));
-    zassert_ptr_ne(NULL,baseline);zassert_ptr_ne(NULL,native);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    for(int scale=1;scale<=2;++scale)for(int underlay=0;underlay<2;++underlay)for(int enabled=0;enabled<2;++enabled)for(int wide=0;wide<2;++wide) {
-        Psyz_VideoSetInternalResolution(scale);
-        Psyz_GpuSetSpriteAtlasesEnabled(enabled);
-        Psyz_VideoSetWidescreen(wide);Psyz_VideoSetWidescreenPicture(0,-112,432);
-        ClearImage(&area,16,24,32);DrawSync(0);StoreImage(&area,(u_long *)baseline);DrawSync(0);
-        int w,h;u8 *before=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,before);
-        struct {u_long address,length;u32 words[7];} packet={0};
-        packet.length=7;packet.words[0]=underlay?0xF7400000:0xF7800000;packet.words[1]=(u32)key;packet.words[2]=(u32)(key>>32);
-        packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;packet.words[5]=16u|(16u<<16);packet.words[6]=0;
-        termPrim(&packet);DrawOTag((OT_TYPE *)&packet);
-        packet.words[5]=(u16)-32|(16u<<16);DrawOTag((OT_TYPE *)&packet);DrawSync(0);
-        u8 *after=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,after);
-        StoreImage(&area,(u_long *)native);DrawSync(0);
-        zassert_s32_eq(0,memcmp(baseline,native,320*224*sizeof(u16)));
-        unsigned changed=0;for(int n=0;n<w*h*3;++n)if(before[n]!=after[n])++changed;
-        zassert_s32_eq(scale>1&&(wide||underlay)&&enabled,changed>0);
-        if(scale>1&&(wide||underlay)&&enabled) {
-            unsigned sample_x=wide?20:40;
-            zassert_s32_eq(1,memcmp(before+(40*w+sample_x)*3,after+(40*w+sample_x)*3,3)!=0);
-            if(!wide)packet.words[5]=16u|(16u<<16);
-            packet.words[1]=(u32)(key+1);DrawOTag((OT_TYPE *)&packet);DrawSync(0);
-            int mw,mh;u8 *missing=Psyz_VideoAllocRenderedFrame(&mw,&mh);zassert_ptr_ne(NULL,missing);
-            zassert_s32_eq(0,memcmp(after,missing,(size_t)mw*mh*3));free(missing);
-            StoreImage(&area,(u_long *)native);DrawSync(0);zassert_s32_eq(0,memcmp(baseline,native,320*224*sizeof(u16)));
-            packet.words[1]=(u32)key;
-            packet.words[4]=0x7c404040;DrawOTag((OT_TYPE *)&packet);DrawSync(0);
-            int tw,th;u8 *tinted=Psyz_VideoAllocRenderedFrame(&tw,&th);zassert_ptr_ne(NULL,tinted);
-            const u8 half[3]={120,40,20};zassert_s32_eq(0,memcmp(tinted+(40*tw+sample_x)*3,half,3));free(tinted);
-            if(underlay){
-                /* Original actors and UI drawn later must occlude the new
-                 * backdrop normally; only this original primitive writes VRAM. */
-                TILE actor={0};setTile(&actor);setXY0(&actor,16,16);setWH(&actor,8,8);setRGB0(&actor,0,248,0);
-                DrawPrim(&actor);DrawSync(0);
-                u8 *front=Psyz_VideoAllocRenderedFrame(&tw,&th);zassert_ptr_ne(NULL,front);
-                unsigned green=0;for(int n=0;n<tw*th;++n)if(front[n*3]<10&&front[n*3+1]>230&&front[n*3+2]<10)++green;
-                zassert_s32_eq(1,green>=64);free(front);
-                StoreImage(&area,(u_long *)native);DrawSync(0);
-                /* Compare against the same original primitive without any HD
-                 * commands, including the backend's native edge ownership. */
-                ClearImage(&area,16,24,32);DrawSync(0);DrawPrim(&actor);DrawSync(0);
-                StoreImage(&area,(u_long *)baseline);DrawSync(0);
-                zassert_s32_eq(0,memcmp(baseline,native,320*224*sizeof(u16)));
-            }
-        }
-        free(before);free(after);
-    }
+    RECT area = {0, 0, 320, 224};
+    u16 *baseline = calloc(320 * 224, sizeof(u16)),
+        *native = calloc(320 * 224, sizeof(u16));
+    zassert_ptr_ne(NULL, baseline);
+    zassert_ptr_ne(NULL, native);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    for (int scale = 1; scale <= 2; ++scale)
+        for (int underlay = 0; underlay < 2; ++underlay)
+            for (int enabled = 0; enabled < 2; ++enabled)
+                for (int wide = 0; wide < 2; ++wide) {
+                    Psyz_VideoSetInternalResolution(scale);
+                    Psyz_GpuSetSpriteAtlasesEnabled(enabled);
+                    Psyz_VideoSetWidescreen(wide);
+                    Psyz_VideoSetWidescreenPicture(0, -112, 432);
+                    ClearImage(&area, 16, 24, 32);
+                    DrawSync(0);
+                    StoreImage(&area, (u_long*)baseline);
+                    DrawSync(0);
+                    int w, h;
+                    u8* before = Psyz_VideoAllocRenderedFrame(&w, &h);
+                    zassert_ptr_ne(NULL, before);
+                    struct {
+                        u_long address, length;
+                        u32 words[7];
+                    } packet = {0};
+                    packet.length = 7;
+                    packet.words[0] = underlay ? 0xF7400000 : 0xF7800000;
+                    packet.words[1] = (u32)key;
+                    packet.words[2] = (u32)(key >> 32);
+                    packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+                    packet.words[4] = 0x7c808080;
+                    packet.words[5] = 16u | (16u << 16);
+                    packet.words[6] = 0;
+                    termPrim(&packet);
+                    DrawOTag((OT_TYPE*)&packet);
+                    packet.words[5] = (u16)-32 | (16u << 16);
+                    DrawOTag((OT_TYPE*)&packet);
+                    DrawSync(0);
+                    u8* after = Psyz_VideoAllocRenderedFrame(&w, &h);
+                    zassert_ptr_ne(NULL, after);
+                    StoreImage(&area, (u_long*)native);
+                    DrawSync(0);
+                    zassert_s32_eq(
+                        0, memcmp(baseline, native, 320 * 224 * sizeof(u16)));
+                    unsigned changed = 0;
+                    for (int n = 0; n < w * h * 3; ++n)
+                        if (before[n] != after[n])
+                            ++changed;
+                    zassert_s32_eq(scale > 1 && (wide || underlay) && enabled,
+                                   changed > 0);
+                    if (scale > 1 && (wide || underlay) && enabled) {
+                        unsigned sample_x = wide ? 20 : 40;
+                        zassert_s32_eq(
+                            1, memcmp(before + (40 * w + sample_x) * 3,
+                                      after + (40 * w + sample_x) * 3, 3) != 0);
+                        if (!wide)
+                            packet.words[5] = 16u | (16u << 16);
+                        packet.words[1] = (u32)(key + 1);
+                        DrawOTag((OT_TYPE*)&packet);
+                        DrawSync(0);
+                        int mw, mh;
+                        u8* missing = Psyz_VideoAllocRenderedFrame(&mw, &mh);
+                        zassert_ptr_ne(NULL, missing);
+                        zassert_s32_eq(
+                            0, memcmp(after, missing, (size_t)mw * mh * 3));
+                        free(missing);
+                        StoreImage(&area, (u_long*)native);
+                        DrawSync(0);
+                        zassert_s32_eq(0, memcmp(baseline, native,
+                                                 320 * 224 * sizeof(u16)));
+                        packet.words[1] = (u32)key;
+                        packet.words[4] = 0x7c404040;
+                        DrawOTag((OT_TYPE*)&packet);
+                        DrawSync(0);
+                        int tw, th;
+                        u8* tinted = Psyz_VideoAllocRenderedFrame(&tw, &th);
+                        zassert_ptr_ne(NULL, tinted);
+                        const u8 half[3] = {120, 40, 20};
+                        zassert_s32_eq(
+                            0,
+                            memcmp(tinted + (40 * tw + sample_x) * 3, half, 3));
+                        free(tinted);
+                        if (underlay) {
+                            /* Original actors and UI drawn later must occlude
+                             * the new backdrop normally; only this original
+                             * primitive writes VRAM. */
+                            TILE actor = {0};
+                            setTile(&actor);
+                            setXY0(&actor, 16, 16);
+                            setWH(&actor, 8, 8);
+                            setRGB0(&actor, 0, 248, 0);
+                            DrawPrim(&actor);
+                            DrawSync(0);
+                            u8* front = Psyz_VideoAllocRenderedFrame(&tw, &th);
+                            zassert_ptr_ne(NULL, front);
+                            unsigned green = 0;
+                            for (int n = 0; n < tw * th; ++n)
+                                if (front[n * 3] < 10 &&
+                                    front[n * 3 + 1] > 230 &&
+                                    front[n * 3 + 2] < 10)
+                                    ++green;
+                            zassert_s32_eq(1, green >= 64);
+                            free(front);
+                            StoreImage(&area, (u_long*)native);
+                            DrawSync(0);
+                            /* Compare against the same original primitive
+                             * without any HD commands, including the backend's
+                             * native edge ownership. */
+                            ClearImage(&area, 16, 24, 32);
+                            DrawSync(0);
+                            DrawPrim(&actor);
+                            DrawSync(0);
+                            StoreImage(&area, (u_long*)baseline);
+                            DrawSync(0);
+                            zassert_s32_eq(0, memcmp(baseline, native,
+                                                     320 * 224 * sizeof(u16)));
+                        }
+                    }
+                    free(before);
+                    free(after);
+                }
     Psyz_GpuSetSpriteAtlasesEnabled(1);
-    free(baseline);free(native);Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetWidescreenPicture(0,0,0);Psyz_VideoSetInternalResolution(1);
+    free(baseline);
+    free(native);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #else
     zskip("requires the SDL GPU renderer");
 #endif
@@ -936,10 +1355,10 @@ ZTEST(gpu, widescreen_hd_extension_is_display_only) {
 /* The dark-to-bright edges of a captured frame along rows (vertical) or
  * columns, averaged over a band across them, each to the fraction of an
  * output pixel: the dark share of a window before it. */
-static int WideEdges(const u8 *pixels, int w, int h, int vertical, int across0,
-                     int across1, float *edges, int max) {
+static int WideEdges(const u8* pixels, int w, int h, int vertical, int across0,
+                     int across1, float* edges, int max) {
     const int length = vertical ? h : w;
-    float *profile = calloc((size_t)length, sizeof(float));
+    float* profile = calloc((size_t)length, sizeof(float));
     if (!profile)
         return 0;
     for (int p = 0; p < length; ++p) {
@@ -966,32 +1385,51 @@ static int WideEdges(const u8 *pixels, int w, int h, int vertical, int across0,
  * move, at most, over shifts of the room (pan 0) or of the drawing by whole
  * game pixels (pan 1). */
 static void WideEdgeSpread(int pan, float spread[2]) {
-    enum {ROWS=7,COLUMNS=8};
-    RECT area={0,0,320,224};float first[2][COLUMNS];
-    spread[0]=spread[1]=0.0f;
-    for(int step=0;step<48;++step){
-        const float d=pan?0.0f:(float)step/48.0f;const int moved=pan?step%6:0;
-        Psyz_VideoSetWidescreenPictureShifted(0,-112,432,d,d,0);
-        ClearImage(&area,0,0,0);DrawSync(0);
-        for(int i=0;i<ROWS+COLUMNS;++i){
-            TILE tile={0};setTile(&tile);setRGB0(&tile,255,255,255);
-            if(i<ROWS){setXY0(&tile,100+moved,16+32*i+moved);setWH(&tile,120,16);}
-            else{setXY0(&tile,8+40*(i-ROWS)+moved,190+moved);setWH(&tile,20,20);}
+    enum { ROWS = 7, COLUMNS = 8 };
+    RECT area = {0, 0, 320, 224};
+    float first[2][COLUMNS];
+    spread[0] = spread[1] = 0.0f;
+    for (int step = 0; step < 48; ++step) {
+        const float d = pan ? 0.0f : (float)step / 48.0f;
+        const int moved = pan ? step % 6 : 0;
+        Psyz_VideoSetWidescreenPictureShifted(0, -112, 432, d, d, 0);
+        ClearImage(&area, 0, 0, 0);
+        DrawSync(0);
+        for (int i = 0; i < ROWS + COLUMNS; ++i) {
+            TILE tile = {0};
+            setTile(&tile);
+            setRGB0(&tile, 255, 255, 255);
+            if (i < ROWS) {
+                setXY0(&tile, 100 + moved, 16 + 32 * i + moved);
+                setWH(&tile, 120, 16);
+            } else {
+                setXY0(&tile, 8 + 40 * (i - ROWS) + moved, 190 + moved);
+                setWH(&tile, 20, 20);
+            }
             DrawPrim(&tile);
         }
         DrawSync(0);
-        int w,h;u8 *pixels=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,pixels);
+        int w, h;
+        u8* pixels = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, pixels);
         float edges[2][COLUMNS];
-        zassert_s32_eq(ROWS,WideEdges(pixels,w,h,1,w/2-w/20,w/2+w/20,edges[0],COLUMNS));
-        zassert_s32_eq(COLUMNS,WideEdges(pixels,w,h,0,h*200/224-h/60,h*200/224+h/60,edges[1],COLUMNS));
+        zassert_s32_eq(ROWS, WideEdges(pixels, w, h, 1, w / 2 - w / 20,
+                                       w / 2 + w / 20, edges[0], COLUMNS));
+        zassert_s32_eq(
+            COLUMNS, WideEdges(pixels, w, h, 0, h * 200 / 224 - h / 60,
+                               h * 200 / 224 + h / 60, edges[1], COLUMNS));
         free(pixels);
-        for(int axis=0;axis<2;++axis)for(int i=1;i<(axis?COLUMNS:ROWS);++i){
-            const float apart=edges[axis][i]-edges[axis][0];
-            if(!step)first[axis][i]=apart;
-            float delta=apart-first[axis][i];
-            if(delta<0)delta=-delta;
-            if(delta>spread[axis])spread[axis]=delta;
-        }
+        for (int axis = 0; axis < 2; ++axis)
+            for (int i = 1; i < (axis ? COLUMNS : ROWS); ++i) {
+                const float apart = edges[axis][i] - edges[axis][0];
+                if (!step)
+                    first[axis][i] = apart;
+                float delta = apart - first[axis][i];
+                if (delta < 0)
+                    delta = -delta;
+                if (delta > spread[axis])
+                    spread[axis] = delta;
+            }
     }
 }
 #endif
@@ -1004,21 +1442,37 @@ static void WideEdgeSpread(int pan, float spread[2]) {
  * unevenly for any pan; the shift adds nothing to it. */
 ZTEST(gpu, widescreen_subpixel_shift_moves_picture_uniformly) {
 #if defined(__psyz) && !defined(__PSP__)
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))return;
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);SetDispMask(1);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;draw.isbg=0;PutDrawEnv(&draw);
-    const unsigned scales[]={1,4,8};
-    for(unsigned i=0;i<3;++i){
-        Psyz_VideoSetInternalResolution(scales[i]);Psyz_VideoSetWidescreen(1);
-        float shifted[2],panned[2];
-        WideEdgeSpread(0,shifted);WideEdgeSpread(1,panned);
-        printf("widescreen %ux: edge distances vary by %.3f px down, %.3f across over sub-pixel shifts; %.3f, %.3f over whole-pixel pans\n",
-            scales[i],shifted[0],shifted[1],panned[0],panned[1]);
-        zexpect_s32_eq(1,shifted[0]<=0.05f);
-        zexpect_s32_eq(1,shifted[0]<=panned[0]+0.01f);
-        zexpect_s32_eq(1,shifted[1]<=panned[1]+0.01f);
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDispMask(1);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    draw.isbg = 0;
+    PutDrawEnv(&draw);
+    const unsigned scales[] = {1, 4, 8};
+    for (unsigned i = 0; i < 3; ++i) {
+        Psyz_VideoSetInternalResolution(scales[i]);
+        Psyz_VideoSetWidescreen(1);
+        float shifted[2], panned[2];
+        WideEdgeSpread(0, shifted);
+        WideEdgeSpread(1, panned);
+        printf(
+            "widescreen %ux: edge distances vary by %.3f px down, %.3f across "
+            "over sub-pixel shifts; %.3f, %.3f over whole-pixel pans\n",
+            scales[i], shifted[0], shifted[1], panned[0], panned[1]);
+        zexpect_s32_eq(1, shifted[0] <= 0.05f);
+        zexpect_s32_eq(1, shifted[0] <= panned[0] + 0.01f);
+        zexpect_s32_eq(1, shifted[1] <= panned[1] + 0.01f);
     }
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetWidescreenPicture(0,0,0);Psyz_VideoSetInternalResolution(1);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #endif
 }
 
@@ -1028,27 +1482,41 @@ ZTEST(gpu, widescreen_subpixel_shift_moves_picture_uniformly) {
  * mean difference of the shown pixels below the room's top edge, which
  * moves with it. */
 static float WideDitherDrift(unsigned step) {
-    Psyz_VideoSetWidescreenPictureShifted(0,-112,432,0.0f,(float)step/8.0f,0);
+    Psyz_VideoSetWidescreenPictureShifted(
+        0, -112, 432, 0.0f, (float)step / 8.0f, 0);
     Psyz_VideoSetWidescreenField(1);
-    RECT area={0,0,320,224};ClearImage(&area,0,0,0);DrawSync(0);
-    POLY_G4 poly;SetPolyG4(&poly);setXYWH(&poly,100,60,120,100);
-    setRGB0(&poly,130,130,130);setRGB1(&poly,130,130,130);
-    setRGB2(&poly,130,130,130);setRGB3(&poly,130,130,130);
-    DrawPrim(&poly);DrawSync(0);
-    int w,h;u8 *pixels=Psyz_VideoAllocRenderedFrame(&w,&h);
-    zassert_ptr_ne(NULL,pixels);
-    static u8 first[64*256];
-    int top=0;
-    while(top<h && pixels[((size_t)top*w+w/2)*3]<64)++top;
-    zassert_s32_eq(1,top>8 && top+80<h);
-    float diff=0.0f;
-    for(int y=0;y<64;++y)for(int x=0;x<256;++x){
-        const u8 p=pixels[((size_t)(top+8+y)*w+w/2-128+x)*3];
-        if(!step)first[y*256+x]=p;
-        else diff+=(float)abs((int)p-(int)first[y*256+x]);
-    }
+    RECT area = {0, 0, 320, 224};
+    ClearImage(&area, 0, 0, 0);
+    DrawSync(0);
+    POLY_G4 poly;
+    SetPolyG4(&poly);
+    setXYWH(&poly, 100, 60, 120, 100);
+    setRGB0(&poly, 130, 130, 130);
+    setRGB1(&poly, 130, 130, 130);
+    setRGB2(&poly, 130, 130, 130);
+    setRGB3(&poly, 130, 130, 130);
+    DrawPrim(&poly);
+    DrawSync(0);
+    int w, h;
+    u8* pixels = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, pixels);
+    static u8 first[64 * 256];
+    int top = 0;
+    while (top < h && pixels[((size_t)top * w + w / 2) * 3] < 64)
+        ++top;
+    zassert_s32_eq(1, top > 8 && top + 80 < h);
+    float diff = 0.0f;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 256; ++x) {
+            const u8 p =
+                pixels[((size_t)(top + 8 + y) * w + w / 2 - 128 + x) * 3];
+            if (!step)
+                first[y * 256 + x] = p;
+            else
+                diff += (float)abs((int)p - (int)first[y * 256 + x]);
+        }
     free(pixels);
-    return diff/(64.0f*256.0f);
+    return diff / (64.0f * 256.0f);
 }
 #endif
 
@@ -1059,41 +1527,60 @@ static float WideDitherDrift(unsigned step) {
  * camera panned. */
 ZTEST(gpu, widescreen_room_step_keeps_its_dither) {
 #if defined(__psyz) && !defined(__PSP__)
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))return;
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);SetDispMask(1);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=1;draw.isbg=0;PutDrawEnv(&draw);
-    Psyz_VideoSetInternalResolution(8);Psyz_VideoSetWidescreen(1);
-    float worst=0.0f;
-    for(unsigned step=0;step<8;++step){
-        const float diff=WideDitherDrift(step);
-        worst=SDL_max(worst,diff);
-        printf("widescreen 8x: room moved %u/8 px down differs from unmoved by %.3f\n",step,diff);
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDispMask(1);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 1;
+    draw.isbg = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetInternalResolution(8);
+    Psyz_VideoSetWidescreen(1);
+    float worst = 0.0f;
+    for (unsigned step = 0; step < 8; ++step) {
+        const float diff = WideDitherDrift(step);
+        worst = SDL_max(worst, diff);
+        printf("widescreen 8x: room moved %u/8 px down differs from unmoved by "
+               "%.3f\n",
+               step, diff);
     }
-    zexpect_s32_eq(1,worst<=0.5f);
-    Psyz_VideoSetWidescreen(0);Psyz_VideoSetWidescreenPicture(0,0,0);Psyz_VideoSetInternalResolution(1);
-    draw.dtd=0;PutDrawEnv(&draw);
+    zexpect_s32_eq(1, worst <= 0.5f);
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_VideoSetInternalResolution(1);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
 #endif
 }
 
 ZTEST(gpu, polygon_samples_selected_tile_from_memory_atlas) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend = getenv("PSYZ_HEADLESS");
-    if (!backend || strcmp(backend, "gpu")) zskip("requires headless GPU");
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
     enum { width = 68, height = 136, pitch = width * 4 + 12 };
     const uint64_t key = UINT64_C(0x6417b8a319ac72d0);
-    u8 *atlas = calloc(height, pitch);
+    u8* atlas = calloc(height, pitch);
     zassert_ptr_ne(NULL, atlas);
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            u8 *pixel = atlas + y * pitch + x * 4;
+            u8* pixel = atlas + y * pitch + x * 4;
             /* The native reference is green. The material is red on the
              * left half of the tile and blue on the right. */
             pixel[y >= 68 ? 1 : x < 34 ? 0 : 2] = 255;
             pixel[3] = 255;
         }
     }
-    zassert_s32_eq(-1, Psyz_GpuLoadSpriteAtlasPixels(key, atlas, width, height, width * 4 - 1));
-    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlasPixels(key, atlas, width, height, pitch));
+    zassert_s32_eq(-1, Psyz_GpuLoadSpriteAtlasPixels(
+                           key, atlas, width, height, width * 4 - 1));
+    zassert_s32_eq(
+        1, Psyz_GpuLoadSpriteAtlasPixels(key, atlas, width, height, pitch));
     free(atlas);
     DISPENV display;
     DRAWENV draw;
@@ -1106,30 +1593,33 @@ ZTEST(gpu, polygon_samples_selected_tile_from_memory_atlas) {
     Psyz_VideoSetInternalResolution(2);
     Psyz_GpuSetSpriteAtlasesEnabled(1);
     u16 green[16 * 16];
-    for (int i = 0; i < 16 * 16; ++i) green[i] = 0x03e0;
+    for (int i = 0; i < 16 * 16; ++i)
+        green[i] = 0x03e0;
     RECT source = {512 + 32, 48, 16, 16};
-    LoadImage(&source, (u_long *)green);
+    LoadImage(&source, (u_long*)green);
     DrawSync(0);
     POLY_FT4 polygon = {0};
-    SetPolyF4Img(&polygon, 16, 16, 16, 16, 32, 48, GetTPage(2, 0, 512, 0), 0, 0);
+    SetPolyF4Img(
+        &polygon, 16, 16, 16, 16, 32, 48, GetTPage(2, 0, 512, 0), 0, 0);
     setRGB0(&polygon, 128, 128, 128);
     Psyz_GpuSelectSpriteAtlasTile(key, 0, 32, 48);
     DrawPrim(&polygon);
     int w, h;
-    u8 *frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    u8* frame = Psyz_VideoAllocRenderedFrame(&w, &h);
     zassert_ptr_ne(NULL, frame);
     zassert_s32_eq(1, w > 56 && h > 48);
-    const u8 *left = frame + (48 * w + 40) * 3;
-    const u8 *right = frame + (48 * w + 56) * 3;
+    const u8* left = frame + (48 * w + 40) * 3;
+    const u8* right = frame + (48 * w + 56) * 3;
     zassert_s32_eq(1, left[0] > 200 && left[1] < 32 && left[2] < 32);
     zassert_s32_eq(1, right[2] > 200 && right[0] < 32 && right[1] < 32);
     free(frame);
     RECT center = {20, 24, 2, 1};
     u16 native[2];
-    StoreImage(&center, (u_long *)native);
+    StoreImage(&center, (u_long*)native);
     DrawSync(0);
     zassert_s32_eq(0x03e0, native[0] & 0x7fff);
-    /* A polygon selection followed by a sprite must leave that sprite native. */
+    /* A polygon selection followed by a sprite must leave that sprite native.
+     */
     draw.tpage = GetTPage(2, 0, 512, 0);
     PutDrawEnv(&draw);
     SPRT_16 sprite = {0};
@@ -1154,8 +1644,9 @@ ZTEST(gpu, polygon_samples_selected_tile_from_memory_atlas) {
 
 ZTEST(gpu, hd_page_polygon_matches_reference_without_changing_native_vram) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend = getenv("PSYZ_HEADLESS");
-    if (!backend || strcmp(backend, "gpu")) zskip("requires headless GPU");
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
     DISPENV disp;
     DRAWENV draw;
     SetDefDispEnv(&disp, 0, 0, 320, 224);
@@ -1166,18 +1657,23 @@ ZTEST(gpu, hd_page_polygon_matches_reference_without_changing_native_vram) {
     PutDrawEnv(&draw);
     Psyz_VideoSetInternalResolution(2);
     Psyz_GpuSetSpriteAtlasesEnabled(1);
-    SDL_Surface *material = SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
-    SDL_Surface *reference = SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* material =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* reference =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
     zassert_ptr_ne(NULL, material);
     zassert_ptr_ne(NULL, reference);
     SDL_FillSurfaceRect(material, NULL, SDL_MapSurfaceRGB(material, 255, 0, 0));
     SDL_Rect window = {512, 256, 256, 256};
-    SDL_FillSurfaceRect(material, &window, SDL_MapSurfaceRGB(material, 255, 255, 0));
-    SDL_FillSurfaceRect(reference, NULL, SDL_MapSurfaceRGB(reference, 0, 255, 0));
+    SDL_FillSurfaceRect(
+        material, &window, SDL_MapSurfaceRGB(material, 255, 255, 0));
+    SDL_FillSurfaceRect(
+        reference, NULL, SDL_MapSurfaceRGB(reference, 0, 255, 0));
     RECT source = {512, 0, 16, 16}, center = {24, 24, 2, 1};
     u_short page = GetTPage(2, 0, 512, 0);
-    zassert_s32_eq(1, Psyz_GpuSetPageHd(page, 0, 0, material->pixels,
-                                        reference->pixels, 1024, 1024, material->pitch));
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHd(page, 0, 0, material->pixels, reference->pixels,
+                             1024, 1024, material->pitch));
     SDL_DestroySurface(reference);
     SDL_DestroySurface(material);
     POLY_FT4 polygon = {0};
@@ -1185,30 +1681,32 @@ ZTEST(gpu, hd_page_polygon_matches_reference_without_changing_native_vram) {
     setRGB0(&polygon, 128, 128, 128);
     for (int matching = 0; matching <= 1; matching++) {
         u16 pixels[256], native[2] = {0};
-        for (int i = 0; i < 256; i++) pixels[i] = matching ? 0x03e0 : 0x7c00;
-        LoadImage(&source, (u_long *)pixels);
+        for (int i = 0; i < 256; i++)
+            pixels[i] = matching ? 0x03e0 : 0x7c00;
+        LoadImage(&source, (u_long*)pixels);
         DrawPrim(&polygon);
         int w, h;
-        u8 *frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+        u8* frame = Psyz_VideoAllocRenderedFrame(&w, &h);
         zassert_ptr_ne(NULL, frame);
         zassert_s32_eq(1, w > 48 && h > 48);
-        u8 *pixel = frame + (48 * w + 48) * 3;
+        u8* pixel = frame + (48 * w + 48) * 3;
         zassert_s32_eq(1, pixel[matching ? 0 : 2] > 200);
         zassert_s32_eq(1, pixel[matching ? 2 : 0] < 32);
         free(frame);
-        StoreImage(&center, (u_long *)native);
+        StoreImage(&center, (u_long*)native);
         DrawSync(0);
         zassert_s32_eq(pixels[0], native[0] & 0x7fff);
     }
     const unsigned short mapping[] = {512, 256, 256};
     for (int enabled = 1; enabled >= 0; --enabled) {
-        zassert_s32_eq(1, Psyz_GpuSetPageHdWindows(enabled ? mapping : NULL, enabled));
+        zassert_s32_eq(
+            1, Psyz_GpuSetPageHdWindows(enabled ? mapping : NULL, enabled));
         DrawPrim(&polygon);
         int w, h;
-        u8 *frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+        u8* frame = Psyz_VideoAllocRenderedFrame(&w, &h);
         zassert_ptr_ne(NULL, frame);
         zassert_s32_eq(1, w > 48 && h > 48);
-        const u8 *pixel = frame + (48 * w + 48) * 3;
+        const u8* pixel = frame + (48 * w + 48) * 3;
         zassert_s32_eq(1, pixel[0] > 200);
         zassert_s32_eq(enabled, pixel[1] > 200);
         zassert_s32_eq(1, pixel[2] < 32);
@@ -1221,111 +1719,215 @@ ZTEST(gpu, hd_page_polygon_matches_reference_without_changing_native_vram) {
 #endif
 }
 
-ZTEST(gpu, queued_hd_sprite_preserves_native_vram_coverage_and_palette_fallback) {
+ZTEST(
+    gpu, queued_hd_sprite_preserves_native_vram_coverage_and_palette_fallback) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend = getenv("PSYZ_HEADLESS");
+    const char* backend = getenv("PSYZ_HEADLESS");
     if (!backend || strcmp(backend, "gpu"))
         zskip("requires the SDL GPU renderer");
-    SDL_Surface *bmp=SDL_CreateSurface(136,272,SDL_PIXELFORMAT_RGBA32);
-    zassert_ptr_ne(NULL,bmp);
-    for(int y=0;y<272;++y)for(int x=0;x<136;++x){
-        u8 *p=(u8 *)bmp->pixels+y*bmp->pitch+x*4;
-        unsigned local_x=(unsigned)(x%68<2?0:x%68>65?63:x%68-2)/4;
-        unsigned local_y=(unsigned)(y%68<2?0:y%68>65?63:y%68-2)/4;
-        p[0]=y<136?240:0;p[1]=y<136?40:(u8)(((local_x+local_y)&1)?255:123);p[2]=y<136?(u8)(x%68*3):0;p[3]=255;
-    }
-    char path[512];snprintf(path,sizeof(path),"%spsyz-hd-%llu.bmp",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    zassert_s32_eq(1,SDL_SaveBMP(bmp,path));
-    char png_path[512];snprintf(png_path,sizeof(png_path),"%spsyz-hd-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    zassert_s32_eq(1,SDL_SavePNG(bmp,png_path));
-    char webp_path[512],ref_path[512];
-    snprintf(webp_path,sizeof(webp_path),"%spsyz-hd-%llu.webp",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    snprintf(ref_path,sizeof(ref_path),"%.*s.ref.png",(int)strlen(webp_path)-5,webp_path);
-    static const u8 webp_bytes[]={82,73,70,70,224,0,0,0,87,69,66,80,86,80,56,32,212,0,0,0,176,8,0,157,1,42,68,0,68,0,62,25,12,132,66,33,4,40,4,0,97,44,96,177,251,189,255,7,58,63,227,183,225,47,75,127,23,112,1,152,37,224,31,0,61,255,243,255,178,114,0,196,94,207,249,30,38,74,19,241,182,193,95,127,103,213,211,249,152,192,57,86,68,213,60,158,26,192,0,254,246,80,99,29,236,227,255,243,191,241,136,47,59,255,45,2,127,255,89,255,253,78,223,245,159,255,234,213,195,178,243,230,88,212,117,23,21,69,50,113,254,30,230,108,3,236,47,126,64,195,90,94,91,195,154,161,118,104,95,78,1,180,42,115,168,219,70,125,115,240,75,151,24,222,164,63,8,65,160,220,201,43,194,109,93,38,81,35,92,219,74,253,243,99,191,152,194,152,68,149,230,13,11,81,255,124,249,251,235,10,213,160,17,12,53,212,27,36,240,113,193,186,53,202,135,0,217,39,136,200,0,0};
-    zassert_s32_eq(1,SDL_SaveFile(webp_path,webp_bytes,sizeof(webp_bytes)));
-    SDL_Surface *reference=SDL_CreateSurface(68,68,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,reference);
-    SDL_Rect reference_rect={0,136,68,68};SDL_SetSurfaceBlendMode(bmp,SDL_BLENDMODE_NONE);
-    zassert_s32_eq(1,SDL_BlitSurface(bmp,&reference_rect,reference,NULL));
-    zassert_s32_eq(1,SDL_SavePNG(reference,ref_path));SDL_DestroySurface(reference);SDL_DestroySurface(bmp);
-    const uint64_t key=UINT64_C(0x0123456789abcdef);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key,png_path));SDL_RemovePath(png_path);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+1,path));SDL_RemovePath(path);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key,path)); // cached identity survives missing file
-    zassert_s32_eq(0,Psyz_GpuLoadSpriteAtlas(key+2,path));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+2,webp_path));SDL_RemovePath(ref_path);
-    zassert_s32_eq(-1,Psyz_GpuLoadSpriteAtlas(key+3,webp_path));SDL_RemovePath(webp_path);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
+    SDL_Surface* bmp = SDL_CreateSurface(136, 272, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, bmp);
+    for (int y = 0; y < 272; ++y)
+        for (int x = 0; x < 136; ++x) {
+            u8* p = (u8*)bmp->pixels + y * bmp->pitch + x * 4;
+            unsigned local_x =
+                (unsigned)(x % 68 < 2    ? 0
+                           : x % 68 > 65 ? 63
+                                         : x % 68 - 2) /
+                4;
+            unsigned local_y =
+                (unsigned)(y % 68 < 2    ? 0
+                           : y % 68 > 65 ? 63
+                                         : y % 68 - 2) /
+                4;
+            p[0] = y < 136 ? 240 : 0;
+            p[1] = y < 136 ? 40 : (u8)(((local_x + local_y) & 1) ? 255 : 123);
+            p[2] = y < 136 ? (u8)(x % 68 * 3) : 0;
+            p[3] = 255;
+        }
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-hd-%llu.bmp", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    zassert_s32_eq(1, SDL_SaveBMP(bmp, path));
+    char png_path[512];
+    snprintf(png_path, sizeof(png_path), "%spsyz-hd-%llu.png",
+             SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    zassert_s32_eq(1, SDL_SavePNG(bmp, png_path));
+    char webp_path[512], ref_path[512];
+    snprintf(webp_path, sizeof(webp_path), "%spsyz-hd-%llu.webp",
+             SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    snprintf(ref_path, sizeof(ref_path), "%.*s.ref.png",
+             (int)strlen(webp_path) - 5, webp_path);
+    static const u8 webp_bytes[] = {
+        82,  73,  70,  70,  224, 0,   0,   0,   87,  69,  66,  80,  86,  80,
+        56,  32,  212, 0,   0,   0,   176, 8,   0,   157, 1,   42,  68,  0,
+        68,  0,   62,  25,  12,  132, 66,  33,  4,   40,  4,   0,   97,  44,
+        96,  177, 251, 189, 255, 7,   58,  63,  227, 183, 225, 47,  75,  127,
+        23,  112, 1,   152, 37,  224, 31,  0,   61,  255, 243, 255, 178, 114,
+        0,   196, 94,  207, 249, 30,  38,  74,  19,  241, 182, 193, 95,  127,
+        103, 213, 211, 249, 152, 192, 57,  86,  68,  213, 60,  158, 26,  192,
+        0,   254, 246, 80,  99,  29,  236, 227, 255, 243, 191, 241, 136, 47,
+        59,  255, 45,  2,   127, 255, 89,  255, 253, 78,  223, 245, 159, 255,
+        234, 213, 195, 178, 243, 230, 88,  212, 117, 23,  21,  69,  50,  113,
+        254, 30,  230, 108, 3,   236, 47,  126, 64,  195, 90,  94,  91,  195,
+        154, 161, 118, 104, 95,  78,  1,   180, 42,  115, 168, 219, 70,  125,
+        115, 240, 75,  151, 24,  222, 164, 63,  8,   65,  160, 220, 201, 43,
+        194, 109, 93,  38,  81,  35,  92,  219, 74,  253, 243, 99,  191, 152,
+        194, 152, 68,  149, 230, 13,  11,  81,  255, 124, 249, 251, 235, 10,
+        213, 160, 17,  12,  53,  212, 27,  36,  240, 113, 193, 186, 53,  202,
+        135, 0,   217, 39,  136, 200, 0,   0};
+    zassert_s32_eq(1, SDL_SaveFile(webp_path, webp_bytes, sizeof(webp_bytes)));
+    SDL_Surface* reference = SDL_CreateSurface(68, 68, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, reference);
+    SDL_Rect reference_rect = {0, 136, 68, 68};
+    SDL_SetSurfaceBlendMode(bmp, SDL_BLENDMODE_NONE);
+    zassert_s32_eq(1, SDL_BlitSurface(bmp, &reference_rect, reference, NULL));
+    zassert_s32_eq(1, SDL_SavePNG(reference, ref_path));
+    SDL_DestroySurface(reference);
+    SDL_DestroySurface(bmp);
+    const uint64_t key = UINT64_C(0x0123456789abcdef);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key, png_path));
+    SDL_RemovePath(png_path);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 1, path));
+    SDL_RemovePath(path);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(
+                          key, path)); // cached identity survives missing file
+    zassert_s32_eq(0, Psyz_GpuLoadSpriteAtlas(key + 2, path));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 2, webp_path));
+    SDL_RemovePath(ref_path);
+    zassert_s32_eq(-1, Psyz_GpuLoadSpriteAtlas(key + 3, webp_path));
+    SDL_RemovePath(webp_path);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
     Psyz_VideoSetInternalResolution(2);
-    u8 *images[8]={0};u16 native[8][64*64];int w,h;
-    for(int mode=0;mode<8;++mode){
-        Psyz_GpuSetSpriteAtlasesEnabled(mode!=7);
-        u16 pixels[16*16];for(unsigned i=0;i<256;++i)pixels[i]=(mode==2||mode==3||mode==6)?0x7c00:((((i%16)+(i/16))&1)?0x03e0:0x01e0);
-        pixels[8*16+8]=0; // the original coverage must survive a bright HD texel
-        RECT texture={512,0,16,16};LoadImage(&texture,(u_long *)pixels);
-        RECT clear={0,0,64,64};ClearImage(&clear,16,24,32);
-        DR_TPAGE page;SetDrawTPage(&page,0,0,GetTPage(2,0,512,0));DrawPrim(&page);
-        struct {u_long address,length;u32 words[7];} packet={0};
-        uint64_t selected_key=mode>=5?key+2:mode==4?key+1:key;
-        packet.length=7;packet.words[0]=(mode==1||mode==2||mode>=4)?(mode>=5?0xF7000000:0xF7000003):0;
-        packet.words[1]=(mode==1||mode==2||mode>=4)?(u32)selected_key:0;
-        packet.words[2]=(mode==1||mode==2||mode>=4)?(u32)(selected_key>>32):0;
-        packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;
-        packet.words[5]=16u|(16u<<16);packet.words[6]=0;
-        termPrim(&packet);DrawOTag((OT_TYPE *)&packet);
-        extern void Psyz_PgxpNextFrame(void);Psyz_PgxpNextFrame();DrawSync(0);
-        TILE front={0};setTile(&front);setRGB0(&front,240,240,240);setXY0(&front,20,20);setWH(&front,4,4);DrawPrim(&front);
+    u8* images[8] = {0};
+    u16 native[8][64 * 64];
+    int w, h;
+    for (int mode = 0; mode < 8; ++mode) {
+        Psyz_GpuSetSpriteAtlasesEnabled(mode != 7);
+        u16 pixels[16 * 16];
+        for (unsigned i = 0; i < 256; ++i)
+            pixels[i] = (mode == 2 || mode == 3 || mode == 6)
+                            ? 0x7c00
+                            : ((((i % 16) + (i / 16)) & 1) ? 0x03e0 : 0x01e0);
+        pixels[8 * 16 + 8] =
+            0; // the original coverage must survive a bright HD texel
+        RECT texture = {512, 0, 16, 16};
+        LoadImage(&texture, (u_long*)pixels);
+        RECT clear = {0, 0, 64, 64};
+        ClearImage(&clear, 16, 24, 32);
+        DR_TPAGE page;
+        SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+        DrawPrim(&page);
+        struct {
+            u_long address, length;
+            u32 words[7];
+        } packet = {0};
+        uint64_t selected_key = mode >= 5 ? key + 2 : mode == 4 ? key + 1 : key;
+        packet.length = 7;
+        packet.words[0] = (mode == 1 || mode == 2 || mode >= 4)
+                              ? (mode >= 5 ? 0xF7000000 : 0xF7000003)
+                              : 0;
+        packet.words[1] =
+            (mode == 1 || mode == 2 || mode >= 4) ? (u32)selected_key : 0;
+        packet.words[2] = (mode == 1 || mode == 2 || mode >= 4)
+                              ? (u32)(selected_key >> 32)
+                              : 0;
+        packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+        packet.words[4] = 0x7c808080;
+        packet.words[5] = 16u | (16u << 16);
+        packet.words[6] = 0;
+        termPrim(&packet);
+        DrawOTag((OT_TYPE*)&packet);
+        extern void Psyz_PgxpNextFrame(void);
+        Psyz_PgxpNextFrame();
+        DrawSync(0);
+        TILE front = {0};
+        setTile(&front);
+        setRGB0(&front, 240, 240, 240);
+        setXY0(&front, 20, 20);
+        setWH(&front, 4, 4);
+        DrawPrim(&front);
         // A later ordinary sprite must not inherit the HD material.
-        SPRT_16 ordinary={0};setSprt16(&ordinary);setRGB0(&ordinary,128,128,128);setXY0(&ordinary,40,16);setUV0(&ordinary,0,0);DrawPrim(&ordinary);
-        images[mode]=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,images[mode]);
-        StoreImage(&clear,(u_long *)native[mode]);DrawSync(0);
+        SPRT_16 ordinary = {0};
+        setSprt16(&ordinary);
+        setRGB0(&ordinary, 128, 128, 128);
+        setXY0(&ordinary, 40, 16);
+        setUV0(&ordinary, 0, 0);
+        DrawPrim(&ordinary);
+        images[mode] = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, images[mode]);
+        StoreImage(&clear, (u_long*)native[mode]);
+        DrawSync(0);
     }
-    zassert_s32_eq(0,memcmp(native[0],native[1],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(native[2],native[3],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[2],images[3],(size_t)w*h*3)); // changed palette falls back exactly
-    zassert_s32_eq(0,memcmp(images[1],images[4],(size_t)w*h*3)); // PNG and BMP render identically
-    zassert_s32_eq(0,memcmp(native[1],native[4],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(native[1],native[5],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(native[3],native[6],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[3],images[6],(size_t)w*h*3));
-    zassert_s32_eq(1,memcmp(images[0],images[5],(size_t)w*h*3)!=0);
-    zassert_s32_eq(0,memcmp(images[0],images[7],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(native[0],native[7],sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(native[2], native[3], sizeof(native[0])));
+    zassert_s32_eq(
+        0, memcmp(images[2], images[3],
+                  (size_t)w * h * 3)); // changed palette falls back exactly
+    zassert_s32_eq(
+        0, memcmp(images[1], images[4],
+                  (size_t)w * h * 3)); // PNG and BMP render identically
+    zassert_s32_eq(0, memcmp(native[1], native[4], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(native[1], native[5], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(native[3], native[6], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[3], images[6], (size_t)w * h * 3));
+    zassert_s32_eq(1, memcmp(images[0], images[5], (size_t)w * h * 3) != 0);
+    zassert_s32_eq(0, memcmp(images[0], images[7], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(native[0], native[7], sizeof(native[0])));
     Psyz_GpuSetSpriteAtlasesEnabled(1);
-    unsigned changed=0;
-    for(int y=0;y<128;++y)for(int x=0;x<128;++x){
-        const u8 *a=images[0]+(y*w+x)*3,*b=images[1]+(y*w+x)*3;
-        if(memcmp(a,b,3))++changed;
-        if(x<32 || x>=64 || y<32 || y>=64 || (x>=40&&x<48&&y>=40&&y<48) || (x>=48&&x<50&&y>=48&&y<50))
-            zassert_s32_eq(0,memcmp(a,b,3));
-    }
-    zassert_s32_eq(1,changed>500);
+    unsigned changed = 0;
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            const u8 *a = images[0] + (y * w + x) * 3,
+                     *b = images[1] + (y * w + x) * 3;
+            if (memcmp(a, b, 3))
+                ++changed;
+            if (x < 32 || x >= 64 || y < 32 || y >= 64 ||
+                (x >= 40 && x < 48 && y >= 40 && y < 48) ||
+                (x >= 48 && x < 50 && y >= 48 && y < 50))
+                zassert_s32_eq(0, memcmp(a, b, 3));
+        }
+    zassert_s32_eq(1, changed > 500);
     // Opaque texels next to the native transparent hole keep full HD
     // coverage: fading them would expose whatever lies beneath the hole
     // (issue #208). The hole itself was checked against native above.
     // Compare with the same HD material away from the hole (constant R/G).
-    const u8 *inside=images[1]+(44*w+50)*3;
-    zassert_s32_eq(0,memcmp(images[1]+(48*w+47)*3,inside,2));
-    zassert_s32_eq(0,memcmp(images[1]+(48*w+50)*3,inside,2));
-    zassert_s32_eq(0,memcmp(images[1]+(47*w+48)*3,inside,2));
-    zassert_s32_eq(0,memcmp(images[1]+(50*w+49)*3,inside,2));
+    const u8* inside = images[1] + (44 * w + 50) * 3;
+    zassert_s32_eq(0, memcmp(images[1] + (48 * w + 47) * 3, inside, 2));
+    zassert_s32_eq(0, memcmp(images[1] + (48 * w + 50) * 3, inside, 2));
+    zassert_s32_eq(0, memcmp(images[1] + (47 * w + 48) * 3, inside, 2));
+    zassert_s32_eq(0, memcmp(images[1] + (50 * w + 49) * 3, inside, 2));
     // Empty neighbouring VRAM must not change the rectangular tile border.
-    zassert_s32_eq(0,memcmp(images[1]+(32*w+32)*3,inside,2));
-    zassert_s32_eq(0,memcmp(images[1]+(63*w+63)*3,inside,2));
+    zassert_s32_eq(0, memcmp(images[1] + (32 * w + 32) * 3, inside, 2));
+    zassert_s32_eq(0, memcmp(images[1] + (63 * w + 63) * 3, inside, 2));
     /* A different room must be able to reuse the bounded cache. Resetting it
      * must drop a cached identity even when its original BMP is now absent,
      * while leaving the native VRAM untouched. */
     Psyz_GpuResetSpriteAtlases();
-    zassert_s32_eq(0,Psyz_GpuLoadSpriteAtlas(key,path));
+    zassert_s32_eq(0, Psyz_GpuLoadSpriteAtlas(key, path));
     {
-        RECT clear={0,0,64,64};
-        u16 after_reset[64*64];
-        StoreImage(&clear,(u_long *)after_reset);DrawSync(0);
-        zassert_s32_eq(0,memcmp(native[7],after_reset,sizeof(after_reset)));
+        RECT clear = {0, 0, 64, 64};
+        u16 after_reset[64 * 64];
+        StoreImage(&clear, (u_long*)after_reset);
+        DrawSync(0);
+        zassert_s32_eq(0, memcmp(native[7], after_reset, sizeof(after_reset)));
     }
-    for(int i=0;i<8;++i)free(images[i]);
-    Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);Psyz_GpuSelectSpriteAtlas(0,0);Psyz_VideoSetInternalResolution(1);
+    for (int i = 0; i < 8; ++i)
+        free(images[i]);
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_GpuSelectSpriteAtlas(0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #else
     zskip("requires the SDL GPU renderer");
 #endif
@@ -1341,61 +1943,102 @@ ZTEST(gpu, queued_hd_sprite_preserves_native_vram_coverage_and_palette_fallback)
  * outlining every foreground object (issue #208). */
 ZTEST(gpu, hd_room_layers_keep_shared_cutout_edges_opaque) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend = getenv("PSYZ_HEADLESS");
+    const char* backend = getenv("PSYZ_HEADLESS");
     if (!backend || strcmp(backend, "gpu"))
         zskip("requires the SDL GPU renderer");
-    const u16 native_color=25|(20<<5)|(15<<10);
-    const u8 material[3]={200,160,120};
-    SDL_Surface *bmp=SDL_CreateSurface(68,136,SDL_PIXELFORMAT_RGBA32);
-    zassert_ptr_ne(NULL,bmp);
-    for(int y=0;y<136;++y)for(int x=0;x<68;++x){
-        u8 *p=(u8 *)bmp->pixels+y*bmp->pitch+x*4;
-        if(y<68){p[0]=material[0];p[1]=material[1];p[2]=material[2];}
-        else{p[0]=(u8)(25*255/31);p[1]=(u8)(20*255/31);p[2]=(u8)(15*255/31);}
-        p[3]=255;
-    }
-    char path[512];snprintf(path,sizeof(path),"%spsyz-layers-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    zassert_s32_eq(1,SDL_SavePNG(bmp,path));SDL_DestroySurface(bmp);
-    const uint64_t key=UINT64_C(0x5ea3ed9e5ea3ed9e);
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key,path));SDL_RemovePath(path);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
+    const u16 native_color = 25 | (20 << 5) | (15 << 10);
+    const u8 material[3] = {200, 160, 120};
+    SDL_Surface* bmp = SDL_CreateSurface(68, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, bmp);
+    for (int y = 0; y < 136; ++y)
+        for (int x = 0; x < 68; ++x) {
+            u8* p = (u8*)bmp->pixels + y * bmp->pitch + x * 4;
+            if (y < 68) {
+                p[0] = material[0];
+                p[1] = material[1];
+                p[2] = material[2];
+            } else {
+                p[0] = (u8)(25 * 255 / 31);
+                p[1] = (u8)(20 * 255 / 31);
+                p[2] = (u8)(15 * 255 / 31);
+            }
+            p[3] = 255;
+        }
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-layers-%llu.png", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    zassert_s32_eq(1, SDL_SavePNG(bmp, path));
+    SDL_DestroySurface(bmp);
+    const uint64_t key = UINT64_C(0x5ea3ed9e5ea3ed9e);
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key, path));
+    SDL_RemovePath(path);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
     Psyz_GpuSetSpriteAtlasesEnabled(1);
     /* A diagonal staircase with a one-texel notch: the base keeps texels on
      * one side, the foreground (stored next to it in VRAM) exactly the rest. */
-    u16 pixels[16*32];
-    for(int y=0;y<16;++y)for(int x=0;x<16;++x){
-        int front=x+y>=16 || (x==3&&y==3);
-        pixels[y*32+x]=front?0:native_color;
-        pixels[y*32+16+x]=front?native_color:0;
-    }
-    RECT texture={512,0,32,16};LoadImage(&texture,(u_long *)pixels);
-    for(int scale=2;scale<=4;scale+=2){
+    u16 pixels[16 * 32];
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x) {
+            int front = x + y >= 16 || (x == 3 && y == 3);
+            pixels[y * 32 + x] = front ? 0 : native_color;
+            pixels[y * 32 + 16 + x] = front ? native_color : 0;
+        }
+    RECT texture = {512, 0, 32, 16};
+    LoadImage(&texture, (u_long*)pixels);
+    for (int scale = 2; scale <= 4; scale += 2) {
         Psyz_VideoSetInternalResolution(scale);
-        RECT clear={0,0,64,64};ClearImage(&clear,0,0,0);
-        DR_TPAGE page;SetDrawTPage(&page,0,0,GetTPage(2,0,512,0));DrawPrim(&page);
-        for(int layer=0;layer<2;++layer){
-            struct {u_long address,length;u32 words[7];} packet={0};
-            packet.length=7;packet.words[0]=0xF7000000;
-            packet.words[1]=(u32)key;packet.words[2]=(u32)(key>>32);
-            packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;
-            packet.words[5]=16u|(16u<<16);packet.words[6]=layer?16u:0u;
-            termPrim(&packet);DrawOTag((OT_TYPE *)&packet);
+        RECT clear = {0, 0, 64, 64};
+        ClearImage(&clear, 0, 0, 0);
+        DR_TPAGE page;
+        SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+        DrawPrim(&page);
+        for (int layer = 0; layer < 2; ++layer) {
+            struct {
+                u_long address, length;
+                u32 words[7];
+            } packet = {0};
+            packet.length = 7;
+            packet.words[0] = 0xF7000000;
+            packet.words[1] = (u32)key;
+            packet.words[2] = (u32)(key >> 32);
+            packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+            packet.words[4] = 0x7c808080;
+            packet.words[5] = 16u | (16u << 16);
+            packet.words[6] = layer ? 16u : 0u;
+            termPrim(&packet);
+            DrawOTag((OT_TYPE*)&packet);
         }
-        extern void Psyz_PgxpNextFrame(void);Psyz_PgxpNextFrame();DrawSync(0);
-        int w,h;u8 *image=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,image);
-        zassert_s32_eq(1,w>=32*scale && h>=32*scale);
-        unsigned dark=0;
-        for(int y=16*scale;y<32*scale;++y)for(int x=16*scale;x<32*scale;++x){
-            const u8 *p=image+((size_t)y*w+x)*3;
-            for(int c=0;c<3;++c)if(p[c]+2<material[c])++dark;
-        }
+        extern void Psyz_PgxpNextFrame(void);
+        Psyz_PgxpNextFrame();
+        DrawSync(0);
+        int w, h;
+        u8* image = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, image);
+        zassert_s32_eq(1, w >= 32 * scale && h >= 32 * scale);
+        unsigned dark = 0;
+        for (int y = 16 * scale; y < 32 * scale; ++y)
+            for (int x = 16 * scale; x < 32 * scale; ++x) {
+                const u8* p = image + ((size_t)y * w + x) * 3;
+                for (int c = 0; c < 3; ++c)
+                    if (p[c] + 2 < material[c])
+                        ++dark;
+            }
         free(image);
-        zassert_s32_eq(0,dark);
+        zassert_s32_eq(0, dark);
     }
-    Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);
-    Psyz_GpuSelectSpriteAtlas(0,0);Psyz_VideoSetInternalResolution(1);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_GpuSelectSpriteAtlas(0, 0);
+    Psyz_VideoSetInternalResolution(1);
 #else
     zskip("requires the SDL GPU renderer");
 #endif
@@ -1403,264 +2046,500 @@ ZTEST(gpu, hd_room_layers_keep_shared_cutout_edges_opaque) {
 
 ZTEST(gpu, authored_hd_coverage_is_display_only_and_opt_in) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");
-    if(!backend || strcmp(backend,"gpu"))return;
-    const uint64_t key=UINT64_C(0xabcdef0123456780);
-    SDL_Surface *atlas=SDL_CreateSurface(68,136,SDL_PIXELFORMAT_RGBA32);
-    zassert_ptr_ne(NULL,atlas);
-    char path[512];snprintf(path,sizeof(path),"%spsyz-matte-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    for(int kind=0;kind<2;++kind){
-        for(int y=0;y<136;++y)for(int x=0;x<68;++x){
-            u8 *p=(u8 *)atlas->pixels+y*atlas->pitch+x*4;
-            p[0]=y<68?240:0;p[1]=y<68?40:(x<34?255:0);p[2]=y<68?20:0;
-            p[3]=(kind && y<68)?(x<14?0:128):255;
-        }
-        zassert_s32_eq(1,SDL_SavePNG(atlas,path));
-        zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+kind,path));
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    const uint64_t key = UINT64_C(0xabcdef0123456780);
+    SDL_Surface* atlas = SDL_CreateSurface(68, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, atlas);
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-matte-%llu.png", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    for (int kind = 0; kind < 2; ++kind) {
+        for (int y = 0; y < 136; ++y)
+            for (int x = 0; x < 68; ++x) {
+                u8* p = (u8*)atlas->pixels + y * atlas->pitch + x * 4;
+                p[0] = y < 68 ? 240 : 0;
+                p[1] = y < 68 ? 40 : (x < 34 ? 255 : 0);
+                p[2] = y < 68 ? 20 : 0;
+                p[3] = (kind && y < 68) ? (x < 14 ? 0 : 128) : 255;
+            }
+        zassert_s32_eq(1, SDL_SavePNG(atlas, path));
+        zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + kind, path));
     }
-    char marker[512];snprintf(marker,sizeof(marker),"%.*s-matte.bin",(int)strlen(path)-4,path);
-    zassert_s32_eq(1,SDL_SaveFile(marker,"bad!",4));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+4,path));
-    zassert_s32_eq(1,SDL_SaveFile(marker,"PEM1extra",9));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+5,path));
-    zassert_s32_eq(1,SDL_SaveFile(marker,"PEM1",4));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+3,path));SDL_RemovePath(marker);
-    char webp_path[512],ref_path[512];
-    snprintf(webp_path,sizeof(webp_path),"%spsyz-matte-%llu.webp",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    snprintf(ref_path,sizeof(ref_path),"%.*s.ref.png",(int)strlen(webp_path)-5,webp_path);
-    static const u8 encoded[]={82,73,70,70,44,0,0,0,87,69,66,80,86,80,56,76,31,0,0,0,47,67,192,16,16,15,48,40,3,63,20,3,24,135,32,11,6,201,32,127,155,204,230,208,21,209,255,200,128,94,11,0};
-    SDL_Surface *ref=SDL_CreateSurface(68,68,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,ref);
-    SDL_Rect rect={0,68,68,68};SDL_SetSurfaceBlendMode(atlas,SDL_BLENDMODE_NONE);
-    zassert_s32_eq(1,SDL_BlitSurface(atlas,&rect,ref,NULL));zassert_s32_eq(1,SDL_SavePNG(ref,ref_path));
-    zassert_s32_eq(1,SDL_SaveFile(webp_path,encoded,sizeof(encoded)));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+2,webp_path));
-    snprintf(marker,sizeof(marker),"%.*s-matte.bin",(int)strlen(webp_path)-5,webp_path);
-    zassert_s32_eq(1,SDL_SaveFile(marker,"PEM1",4));
-    zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+6,webp_path));SDL_RemovePath(marker);
-    SDL_DestroySurface(ref);SDL_DestroySurface(atlas);SDL_RemovePath(path);SDL_RemovePath(webp_path);SDL_RemovePath(ref_path);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
+    char marker[512];
+    snprintf(
+        marker, sizeof(marker), "%.*s-matte.bin", (int)strlen(path) - 4, path);
+    zassert_s32_eq(1, SDL_SaveFile(marker, "bad!", 4));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 4, path));
+    zassert_s32_eq(1, SDL_SaveFile(marker, "PEM1extra", 9));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 5, path));
+    zassert_s32_eq(1, SDL_SaveFile(marker, "PEM1", 4));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 3, path));
+    SDL_RemovePath(marker);
+    char webp_path[512], ref_path[512];
+    snprintf(webp_path, sizeof(webp_path), "%spsyz-matte-%llu.webp",
+             SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    snprintf(ref_path, sizeof(ref_path), "%.*s.ref.png",
+             (int)strlen(webp_path) - 5, webp_path);
+    static const u8 encoded[] = {
+        82,  73,  70,  70,  44,  0,  0,   0,   87,  69,  66, 80,  86,
+        80,  56,  76,  31,  0,   0,  0,   47,  67,  192, 16, 16,  15,
+        48,  40,  3,   63,  20,  3,  24,  135, 32,  11,  6,  201, 32,
+        127, 155, 204, 230, 208, 21, 209, 255, 200, 128, 94, 11,  0};
+    SDL_Surface* ref = SDL_CreateSurface(68, 68, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, ref);
+    SDL_Rect rect = {0, 68, 68, 68};
+    SDL_SetSurfaceBlendMode(atlas, SDL_BLENDMODE_NONE);
+    zassert_s32_eq(1, SDL_BlitSurface(atlas, &rect, ref, NULL));
+    zassert_s32_eq(1, SDL_SavePNG(ref, ref_path));
+    zassert_s32_eq(1, SDL_SaveFile(webp_path, encoded, sizeof(encoded)));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 2, webp_path));
+    snprintf(marker, sizeof(marker), "%.*s-matte.bin",
+             (int)strlen(webp_path) - 5, webp_path);
+    zassert_s32_eq(1, SDL_SaveFile(marker, "PEM1", 4));
+    zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + 6, webp_path));
+    SDL_RemovePath(marker);
+    SDL_DestroySurface(ref);
+    SDL_DestroySurface(atlas);
+    SDL_RemovePath(path);
+    SDL_RemovePath(webp_path);
+    SDL_RemovePath(ref_path);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
     Psyz_VideoSetInternalResolution(4);
-    u8 *images[19];u16 native[19][64*64];int w=0,h=0;
-    for(int mode=0;mode<19;++mode){
-        Psyz_GpuSetSpriteAtlasesEnabled(mode!=11);
-        u16 pixels[256];for(int i=0;i<256;++i)pixels[i]=mode>=17?0x8000:mode>=15?0:(mode==4||mode==5||mode==10)?0x7c00:(i%16<8?((mode==2||mode==3||mode==9)?0x83e0:0x03e0):0);
-        RECT texture={512,0,16,16};LoadImage(&texture,(u_long *)pixels);
-        RECT clear={0,0,64,64};ClearImage(&clear,16,24,32);
-        DR_TPAGE page;SetDrawTPage(&page,0,0,GetTPage(2,0,512,0));DrawPrim(&page);
-        struct {u_long address,length;u32 words[7];} packet={0};
-        uint64_t selected=(mode==15||mode==17)?key+99:mode==14?key+5:mode==13?key+6:mode==12?key+99:mode>=9?key+3:mode==8?key+4:mode==7?key+3:mode==6?key+2:key+(mode!=0 && mode!=2 && mode!=4);
-        packet.length=7;packet.words[0]=0xF7000000;packet.words[1]=(u32)selected;packet.words[2]=(u32)(selected>>32);
-        packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=(mode==2||mode==3||mode==9)?0x7e808080:0x7c808080;
-        packet.words[5]=16u|(16u<<16);packet.words[6]=0;
-        termPrim(&packet);DrawOTag((OT_TYPE *)&packet);
-        extern void Psyz_PgxpNextFrame(void);Psyz_PgxpNextFrame();DrawSync(0);
-        TILE front={0};setTile(&front);setRGB0(&front,200,210,220);setXY0(&front,28,28);setWH(&front,2,2);DrawPrim(&front);
-        images[mode]=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,images[mode]);
-        StoreImage(&clear,(u_long *)native[mode]);DrawSync(0);
+    u8* images[19];
+    u16 native[19][64 * 64];
+    int w = 0, h = 0;
+    for (int mode = 0; mode < 19; ++mode) {
+        Psyz_GpuSetSpriteAtlasesEnabled(mode != 11);
+        u16 pixels[256];
+        for (int i = 0; i < 256; ++i)
+            pixels[i] =
+                mode >= 17   ? 0x8000
+                : mode >= 15 ? 0
+                : (mode == 4 || mode == 5 || mode == 10)
+                    ? 0x7c00
+                    : (i % 16 < 8
+                           ? ((mode == 2 || mode == 3 || mode == 9) ? 0x83e0
+                                                                    : 0x03e0)
+                           : 0);
+        RECT texture = {512, 0, 16, 16};
+        LoadImage(&texture, (u_long*)pixels);
+        RECT clear = {0, 0, 64, 64};
+        ClearImage(&clear, 16, 24, 32);
+        DR_TPAGE page;
+        SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+        DrawPrim(&page);
+        struct {
+            u_long address, length;
+            u32 words[7];
+        } packet = {0};
+        uint64_t selected =
+            (mode == 15 || mode == 17) ? key + 99
+            : mode == 14               ? key + 5
+            : mode == 13               ? key + 6
+            : mode == 12               ? key + 99
+            : mode >= 9                ? key + 3
+            : mode == 8                ? key + 4
+            : mode == 7                ? key + 3
+            : mode == 6                ? key + 2
+                        : key + (mode != 0 && mode != 2 && mode != 4);
+        packet.length = 7;
+        packet.words[0] = 0xF7000000;
+        packet.words[1] = (u32)selected;
+        packet.words[2] = (u32)(selected >> 32);
+        packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+        packet.words[4] =
+            (mode == 2 || mode == 3 || mode == 9) ? 0x7e808080 : 0x7c808080;
+        packet.words[5] = 16u | (16u << 16);
+        packet.words[6] = 0;
+        termPrim(&packet);
+        DrawOTag((OT_TYPE*)&packet);
+        extern void Psyz_PgxpNextFrame(void);
+        Psyz_PgxpNextFrame();
+        DrawSync(0);
+        TILE front = {0};
+        setTile(&front);
+        setRGB0(&front, 200, 210, 220);
+        setXY0(&front, 28, 28);
+        setWH(&front, 2, 2);
+        DrawPrim(&front);
+        images[mode] = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, images[mode]);
+        StoreImage(&clear, (u_long*)native[mode]);
+        DrawSync(0);
     }
-    zassert_s32_eq(0,memcmp(native[0],native[1],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(native[1],native[6],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[1],images[6],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(native[2],native[3],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(native[4],native[5],sizeof(native[0])));
-    zassert_s32_eq(1,memcmp(images[0],images[1],(size_t)w*h*3)!=0);
-    zassert_s32_eq(0,memcmp(images[2],images[3],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(images[4],images[5],(size_t)w*h*3));
+    zassert_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(native[1], native[6], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[1], images[6], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(native[2], native[3], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(native[4], native[5], sizeof(native[0])));
+    zassert_s32_eq(1, memcmp(images[0], images[1], (size_t)w * h * 3) != 0);
+    zassert_s32_eq(0, memcmp(images[2], images[3], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(images[4], images[5], (size_t)w * h * 3));
     /* A half-covered red material must blend with the dark background. */
-    zassert_s32_eq(1,images[1][(80*w+68)*3]<32 && images[0][(80*w+68)*3]>32);
-    const u8 *opaque=images[0]+(80*w+80)*3,*partial=images[1]+(80*w+80)*3;
-    zassert_s32_eq(1,partial[0]<opaque[0] && partial[0]>32);
+    zassert_s32_eq(1, images[1][(80 * w + 68) * 3] < 32 &&
+                          images[0][(80 * w + 68) * 3] > 32);
+    const u8 *opaque = images[0] + (80 * w + 80) * 3,
+             *partial = images[1] + (80 * w + 80) * 3;
+    zassert_s32_eq(1, partial[0] < opaque[0] && partial[0] > 32);
     /* RGB alone cannot distinguish opaque black from native transparent zero.
      * Reviewed HD alpha must never resurrect that transparent packet area. */
-    zassert_s32_eq(0,memcmp(images[0]+(116*w+116)*3,images[1]+(116*w+116)*3,3));
-    const u8 *hole=images[0]+(80*w+112)*3,*refined=images[1]+(80*w+112)*3;
-    zassert_s32_eq(1,hole[0]<32 && refined[0]<32);
-    zassert_s32_eq(0,memcmp(hole,refined,3));
+    zassert_s32_eq(0, memcmp(images[0] + (116 * w + 116) * 3,
+                             images[1] + (116 * w + 116) * 3, 3));
+    const u8 *hole = images[0] + (80 * w + 112) * 3,
+             *refined = images[1] + (80 * w + 112) * 3;
+    zassert_s32_eq(1, hole[0] < 32 && refined[0] < 32);
+    zassert_s32_eq(0, memcmp(hole, refined, 3));
     /* Only a correctly marked static atlas may refine native-transparent
      * coverage. Invalid markers, palette changes and semitransparency retain
      * the existing rules; turning HD off matches an absent atlas exactly. */
-    zassert_s32_eq(0,memcmp(native[1],native[7],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[1],images[8],(size_t)w*h*3));
-    zassert_s32_eq(1,images[7][(80*w+112)*3]>32);
-    zassert_s32_eq(0,memcmp(native[3],native[9],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[3],images[9],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(native[5],native[10],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[5],images[10],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(images[11],images[12],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(native[7],native[13],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[7],images[13],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(images[1],images[14],(size_t)w*h*3));
+    zassert_s32_eq(0, memcmp(native[1], native[7], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[1], images[8], (size_t)w * h * 3));
+    zassert_s32_eq(1, images[7][(80 * w + 112) * 3] > 32);
+    zassert_s32_eq(0, memcmp(native[3], native[9], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[3], images[9], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(native[5], native[10], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[5], images[10], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(images[11], images[12], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(native[7], native[13], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[7], images[13], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(images[1], images[14], (size_t)w * h * 3));
     /* A palette cleared to zero must hide the authored fringe as well. */
-    zassert_s32_eq(0,memcmp(native[15],native[16],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[15],images[16],(size_t)w*h*3));
-    zassert_s32_eq(0,memcmp(native[17],native[18],sizeof(native[0])));
-    zassert_s32_eq(0,memcmp(images[17],images[18],(size_t)w*h*3));
-    for(int i=0;i<19;++i)free(images[i]);
-    Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);
+    zassert_s32_eq(0, memcmp(native[15], native[16], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[15], images[16], (size_t)w * h * 3));
+    zassert_s32_eq(0, memcmp(native[17], native[18], sizeof(native[0])));
+    zassert_s32_eq(0, memcmp(images[17], images[18], (size_t)w * h * 3));
+    for (int i = 0; i < 19; ++i)
+        free(images[i]);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
     Psyz_VideoSetInternalResolution(1);
 #endif
 }
 
 ZTEST(gpu, authored_alpha_does_not_change_other_atlas_cells) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");
-    if(!backend || strcmp(backend,"gpu"))return;
-    const uint64_t key=UINT64_C(0xabcdef0123456700);
-    SDL_Surface *atlas=SDL_CreateSurface(136,136,SDL_PIXELFORMAT_RGBA32);
-    zassert_ptr_ne(NULL,atlas);
-    char path[512];snprintf(path,sizeof(path),"%spsyz-cell-alpha-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    for(int edited=0;edited<2;++edited){
-        for(int y=0;y<136;++y)for(int x=0;x<136;++x){
-            u8 *p=(u8 *)atlas->pixels+y*atlas->pitch+x*4;
-            p[0]=y<68?240:0;p[1]=y<68?40:(x%68<34?255:0);p[2]=y<68?20:0;
-            p[3]=(edited && y<68 && x<68)?(x<14?0:128):255;
-        }
-        zassert_s32_eq(1,SDL_SavePNG(atlas,path));
-        zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+edited,path));
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    const uint64_t key = UINT64_C(0xabcdef0123456700);
+    SDL_Surface* atlas = SDL_CreateSurface(136, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, atlas);
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-cell-alpha-%llu.png",
+             SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    for (int edited = 0; edited < 2; ++edited) {
+        for (int y = 0; y < 136; ++y)
+            for (int x = 0; x < 136; ++x) {
+                u8* p = (u8*)atlas->pixels + y * atlas->pitch + x * 4;
+                p[0] = y < 68 ? 240 : 0;
+                p[1] = y < 68 ? 40 : (x % 68 < 34 ? 255 : 0);
+                p[2] = y < 68 ? 20 : 0;
+                p[3] = (edited && y < 68 && x < 68) ? (x < 14 ? 0 : 128) : 255;
+            }
+        zassert_s32_eq(1, SDL_SavePNG(atlas, path));
+        zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + edited, path));
     }
-    SDL_DestroySurface(atlas);SDL_RemovePath(path);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
+    SDL_DestroySurface(atlas);
+    SDL_RemovePath(path);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
     Psyz_GpuSetSpriteAtlasesEnabled(1);
-    for(int scale=1;scale<=4;scale+=3){
+    for (int scale = 1; scale <= 4; scale += 3) {
         Psyz_VideoSetInternalResolution(scale);
-        u8 *images[4];u16 native[4][64*64];int w=0,h=0;
-        for(int mode=0;mode<4;++mode){
-            u16 pixels[256];for(int i=0;i<256;++i)pixels[i]=i%16<8?0x03e0:0;
-            RECT texture={512,0,16,16};LoadImage(&texture,(u_long *)pixels);
-            RECT clear={0,0,64,64};ClearImage(&clear,16,24,32);
-            DR_TPAGE page;SetDrawTPage(&page,0,0,GetTPage(2,0,512,0));DrawPrim(&page);
-            struct {u_long address,length;u32 words[7];} packet={0};
-            uint64_t selected=key+(mode&1);
-            packet.length=7;packet.words[0]=0xF7000000u+(unsigned)(mode/2);
-            packet.words[1]=(u32)selected;packet.words[2]=(u32)(selected>>32);
-            packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;
-            packet.words[5]=16u|(16u<<16);packet.words[6]=0;
-            termPrim(&packet);DrawOTag((OT_TYPE *)&packet);
-            extern void Psyz_PgxpNextFrame(void);Psyz_PgxpNextFrame();DrawSync(0);
-            images[mode]=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,images[mode]);
-            StoreImage(&clear,(u_long *)native[mode]);DrawSync(0);
+        u8* images[4];
+        u16 native[4][64 * 64];
+        int w = 0, h = 0;
+        for (int mode = 0; mode < 4; ++mode) {
+            u16 pixels[256];
+            for (int i = 0; i < 256; ++i)
+                pixels[i] = i % 16 < 8 ? 0x03e0 : 0;
+            RECT texture = {512, 0, 16, 16};
+            LoadImage(&texture, (u_long*)pixels);
+            RECT clear = {0, 0, 64, 64};
+            ClearImage(&clear, 16, 24, 32);
+            DR_TPAGE page;
+            SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+            DrawPrim(&page);
+            struct {
+                u_long address, length;
+                u32 words[7];
+            } packet = {0};
+            uint64_t selected = key + (mode & 1);
+            packet.length = 7;
+            packet.words[0] = 0xF7000000u + (unsigned)(mode / 2);
+            packet.words[1] = (u32)selected;
+            packet.words[2] = (u32)(selected >> 32);
+            packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+            packet.words[4] = 0x7c808080;
+            packet.words[5] = 16u | (16u << 16);
+            packet.words[6] = 0;
+            termPrim(&packet);
+            DrawOTag((OT_TYPE*)&packet);
+            extern void Psyz_PgxpNextFrame(void);
+            Psyz_PgxpNextFrame();
+            DrawSync(0);
+            images[mode] = Psyz_VideoAllocRenderedFrame(&w, &h);
+            zassert_ptr_ne(NULL, images[mode]);
+            StoreImage(&clear, (u_long*)native[mode]);
+            DrawSync(0);
         }
-        for(int mode=1;mode<4;++mode)zassert_s32_eq(0,memcmp(native[0],native[mode],sizeof(native[0])));
+        for (int mode = 1; mode < 4; ++mode)
+            zassert_s32_eq(
+                0, memcmp(native[0], native[mode], sizeof(native[0])));
         /* The edited cell changes only at HD resolution. The untouched
          * neighbour retains its exact native silhouette. */
-        zassert_s32_eq(scale>1,memcmp(images[0],images[1],(size_t)w*h*3)!=0);
-        zassert_s32_eq(0,memcmp(images[2],images[3],(size_t)w*h*3));
-        for(int mode=0;mode<4;++mode)free(images[mode]);
+        zassert_s32_eq(
+            scale > 1, memcmp(images[0], images[1], (size_t)w * h * 3) != 0);
+        zassert_s32_eq(0, memcmp(images[2], images[3], (size_t)w * h * 3));
+        for (int mode = 0; mode < 4; ++mode)
+            free(images[mode]);
     }
-    Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
     Psyz_VideoSetInternalResolution(1);
 #endif
 }
 
 ZTEST(gpu, selective_hd_coverage_validates_cell_mask_and_falls_back) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))return;
-    const uint64_t key=UINT64_C(0xabcdef0123456600);
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    const uint64_t key = UINT64_C(0xabcdef0123456600);
     /* Cells 0 and 8 exercise both bytes of the bitmap. Invalid variants
      * retain a valid first-byte prefix, which must never be partly applied. */
-    SDL_Surface *atlas=SDL_CreateSurface(9*68,136,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,atlas);
-    for(int y=0;y<136;++y)for(int x=0;x<9*68;++x){
-        u8 *p=(u8 *)atlas->pixels+y*atlas->pitch+x*4;
-        p[0]=y<68?240:0;p[1]=y<68?40:(x%68<34?255:0);p[2]=y<68?20:0;p[3]=y<68?128:255;
-    }
-    char path[512],marker[512];snprintf(path,sizeof(path),"%spsyz-selective-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    snprintf(marker,sizeof(marker),"%.*s-matte.bin",(int)strlen(path)-4,path);
-    zassert_s32_eq(1,SDL_SavePNG(atlas,path));SDL_DestroySurface(atlas);
-    const char *data[]={NULL,"PEM1","PEM2\x01\x00","PEM2\x00\x01","PEM2\x01\x01","PEM2\x01\x02","PEM2\x00\x00","PEM2\x01","PEM2\x01\x00!"};
-    const size_t bytes[]={0,4,6,6,6,6,6,5,7};
-    for(unsigned variant=0;variant<LEN(data);++variant){
-        if(variant)zassert_s32_eq(1,SDL_SaveFile(marker,data[variant],bytes[variant]));
-        zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+variant,path));
-    }
-    SDL_RemovePath(path);SDL_RemovePath(marker);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
-    for(int pass=0;pass<3;++pass){
-        Psyz_VideoSetInternalResolution(pass?4:1);Psyz_GpuSetSpriteAtlasesEnabled(pass!=2);
-        u8 *images[18];u16 native[18][64*64];int w=0,h=0;
-        for(unsigned mode=0;mode<LEN(images);++mode){
-            u16 pixels[256];for(int i=0;i<256;++i)pixels[i]=i%16<8?0x03e0:0;
-            RECT texture={512,0,16,16};LoadImage(&texture,(u_long *)pixels);
-            RECT clear={0,0,64,64};ClearImage(&clear,16,24,32);
-            DR_TPAGE page;SetDrawTPage(&page,0,0,GetTPage(2,0,512,0));DrawPrim(&page);
-            struct {u_long address,length;u32 words[7];} packet={0};uint64_t selected=key+mode/2;
-            packet.length=7;packet.words[0]=0xF7000000u+((mode&1)?8:0);packet.words[1]=(u32)selected;packet.words[2]=(u32)(selected>>32);
-            packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;packet.words[5]=16u|(16u<<16);packet.words[6]=0;
-            termPrim(&packet);DrawOTag((OT_TYPE *)&packet);extern void Psyz_PgxpNextFrame(void);Psyz_PgxpNextFrame();DrawSync(0);
-            images[mode]=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,images[mode]);StoreImage(&clear,(u_long *)native[mode]);DrawSync(0);
+    SDL_Surface* atlas = SDL_CreateSurface(9 * 68, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, atlas);
+    for (int y = 0; y < 136; ++y)
+        for (int x = 0; x < 9 * 68; ++x) {
+            u8* p = (u8*)atlas->pixels + y * atlas->pitch + x * 4;
+            p[0] = y < 68 ? 240 : 0;
+            p[1] = y < 68 ? 40 : (x % 68 < 34 ? 255 : 0);
+            p[2] = y < 68 ? 20 : 0;
+            p[3] = y < 68 ? 128 : 255;
         }
-        for(unsigned mode=1;mode<LEN(images);++mode)zassert_s32_eq(0,memcmp(native[0],native[mode],sizeof(native[0])));
-        if(pass!=1){
-            for(unsigned mode=1;mode<LEN(images);++mode)zassert_s32_eq(0,memcmp(images[0],images[mode],(size_t)w*h*3));
-        }else{
-            zassert_s32_ne(0,memcmp(images[0],images[2],(size_t)w*h*3));
-            zassert_s32_eq(0,memcmp(images[4],images[2],(size_t)w*h*3));
-            zassert_s32_eq(0,memcmp(images[5],images[1],(size_t)w*h*3));
-            zassert_s32_eq(0,memcmp(images[6],images[0],(size_t)w*h*3));
-            zassert_s32_eq(0,memcmp(images[7],images[3],(size_t)w*h*3));
-            for(unsigned cell=0;cell<2;++cell){
-                zassert_s32_eq(0,memcmp(images[8+cell],images[2+cell],(size_t)w*h*3));
-                for(unsigned variant=5;variant<LEN(data);++variant)
-                    zassert_s32_eq(0,memcmp(images[variant*2+cell],images[cell],(size_t)w*h*3));
+    char path[512], marker[512];
+    snprintf(path, sizeof(path), "%spsyz-selective-%llu.png", SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    snprintf(
+        marker, sizeof(marker), "%.*s-matte.bin", (int)strlen(path) - 4, path);
+    zassert_s32_eq(1, SDL_SavePNG(atlas, path));
+    SDL_DestroySurface(atlas);
+    const char* data[] = {NULL,           "PEM1",         "PEM2\x01\x00",
+                          "PEM2\x00\x01", "PEM2\x01\x01", "PEM2\x01\x02",
+                          "PEM2\x00\x00", "PEM2\x01",     "PEM2\x01\x00!"};
+    const size_t bytes[] = {0, 4, 6, 6, 6, 6, 6, 5, 7};
+    for (unsigned variant = 0; variant < LEN(data); ++variant) {
+        if (variant)
+            zassert_s32_eq(
+                1, SDL_SaveFile(marker, data[variant], bytes[variant]));
+        zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + variant, path));
+    }
+    SDL_RemovePath(path);
+    SDL_RemovePath(marker);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    for (int pass = 0; pass < 3; ++pass) {
+        Psyz_VideoSetInternalResolution(pass ? 4 : 1);
+        Psyz_GpuSetSpriteAtlasesEnabled(pass != 2);
+        u8* images[18];
+        u16 native[18][64 * 64];
+        int w = 0, h = 0;
+        for (unsigned mode = 0; mode < LEN(images); ++mode) {
+            u16 pixels[256];
+            for (int i = 0; i < 256; ++i)
+                pixels[i] = i % 16 < 8 ? 0x03e0 : 0;
+            RECT texture = {512, 0, 16, 16};
+            LoadImage(&texture, (u_long*)pixels);
+            RECT clear = {0, 0, 64, 64};
+            ClearImage(&clear, 16, 24, 32);
+            DR_TPAGE page;
+            SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+            DrawPrim(&page);
+            struct {
+                u_long address, length;
+                u32 words[7];
+            } packet = {0};
+            uint64_t selected = key + mode / 2;
+            packet.length = 7;
+            packet.words[0] = 0xF7000000u + ((mode & 1) ? 8 : 0);
+            packet.words[1] = (u32)selected;
+            packet.words[2] = (u32)(selected >> 32);
+            packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+            packet.words[4] = 0x7c808080;
+            packet.words[5] = 16u | (16u << 16);
+            packet.words[6] = 0;
+            termPrim(&packet);
+            DrawOTag((OT_TYPE*)&packet);
+            extern void Psyz_PgxpNextFrame(void);
+            Psyz_PgxpNextFrame();
+            DrawSync(0);
+            images[mode] = Psyz_VideoAllocRenderedFrame(&w, &h);
+            zassert_ptr_ne(NULL, images[mode]);
+            StoreImage(&clear, (u_long*)native[mode]);
+            DrawSync(0);
+        }
+        for (unsigned mode = 1; mode < LEN(images); ++mode)
+            zassert_s32_eq(
+                0, memcmp(native[0], native[mode], sizeof(native[0])));
+        if (pass != 1) {
+            for (unsigned mode = 1; mode < LEN(images); ++mode)
+                zassert_s32_eq(
+                    0, memcmp(images[0], images[mode], (size_t)w * h * 3));
+        } else {
+            zassert_s32_ne(0, memcmp(images[0], images[2], (size_t)w * h * 3));
+            zassert_s32_eq(0, memcmp(images[4], images[2], (size_t)w * h * 3));
+            zassert_s32_eq(0, memcmp(images[5], images[1], (size_t)w * h * 3));
+            zassert_s32_eq(0, memcmp(images[6], images[0], (size_t)w * h * 3));
+            zassert_s32_eq(0, memcmp(images[7], images[3], (size_t)w * h * 3));
+            for (unsigned cell = 0; cell < 2; ++cell) {
+                zassert_s32_eq(0, memcmp(images[8 + cell], images[2 + cell],
+                                         (size_t)w * h * 3));
+                for (unsigned variant = 5; variant < LEN(data); ++variant)
+                    zassert_s32_eq(0, memcmp(images[variant * 2 + cell],
+                                             images[cell], (size_t)w * h * 3));
             }
         }
-        for(unsigned mode=0;mode<LEN(images);++mode)free(images[mode]);
+        for (unsigned mode = 0; mode < LEN(images); ++mode)
+            free(images[mode]);
     }
-    Psyz_GpuSetSpriteAtlasesEnabled(1);Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);Psyz_VideoSetInternalResolution(1);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_VideoSetInternalResolution(1);
 #endif
 }
 
 ZTEST(gpu, authored_partial_alpha_preserves_material_rgb) {
 #ifdef PSYZ_TEST_SDL_GPU
-    const char *backend=getenv("PSYZ_HEADLESS");if(!backend || strcmp(backend,"gpu"))return;
-    const uint64_t key=UINT64_C(0xabcdef0123456500);const u8 alpha[]={64,127,255,0};
-    SDL_Surface *atlas=SDL_CreateSurface(68,136,SDL_PIXELFORMAT_RGBA32);zassert_ptr_ne(NULL,atlas);
-    char path[512];snprintf(path,sizeof(path),"%spsyz-partial-rgb-%llu.png",SDL_GetBasePath(),(unsigned long long)SDL_GetPerformanceCounter());
-    for(unsigned variant=0;variant<LEN(alpha);++variant){
-        for(int y=0;y<136;++y)for(int x=0;x<68;++x){
-            u8 *p=(u8 *)atlas->pixels+y*atlas->pitch+x*4;
-            p[0]=y<68 && x<34?240:0;p[1]=y<68?0:255;p[2]=y<68 && x>=34?240:0;
-            p[3]=y<68 && x>=34?alpha[variant]:255;
-        }
-        zassert_s32_eq(1,SDL_SavePNG(atlas,path));zassert_s32_eq(1,Psyz_GpuLoadSpriteAtlas(key+variant,path));
-    }
-    SDL_DestroySurface(atlas);SDL_RemovePath(path);
-    zassert_s32_eq(0,Psyz_GpuRegisterCommandHandler(0xF7,TestSpriteAtlasCommand,NULL));
-    DISPENV disp;SetDefDispEnv(&disp,0,0,320,224);disp.screen.h=224;PutDispEnv(&disp);
-    DRAWENV draw;SetDefDrawEnv(&draw,0,0,320,224);draw.dtd=0;PutDrawEnv(&draw);
-    Psyz_GpuSetSpriteAtlasesEnabled(1);
-    for(int scale=1;scale<=4;scale+=3){
-        Psyz_VideoSetInternalResolution(scale);
-        u8 *images[4];u16 native[4][64*64];int w=0,h=0;
-        for(unsigned mode=0;mode<LEN(images);++mode){
-            u16 pixels[256];for(int i=0;i<256;++i)pixels[i]=0x03e0;
-            RECT texture={512,0,16,16};LoadImage(&texture,(u_long *)pixels);RECT clear={0,0,64,64};ClearImage(&clear,16,16,16);
-            DR_TPAGE page;SetDrawTPage(&page,0,0,GetTPage(2,0,512,0));DrawPrim(&page);
-            struct {u_long address,length;u32 words[7];} packet={0};uint64_t selected=key+mode;
-            packet.length=7;packet.words[0]=0xF7000000u;packet.words[1]=(u32)selected;packet.words[2]=(u32)(selected>>32);
-            packet.words[3]=PSYZ_MERGED_PRIM_NOP;packet.words[4]=0x7c808080;packet.words[5]=16u|(16u<<16);packet.words[6]=0;
-            termPrim(&packet);DrawOTag((OT_TYPE *)&packet);extern void Psyz_PgxpNextFrame(void);Psyz_PgxpNextFrame();DrawSync(0);
-            images[mode]=Psyz_VideoAllocRenderedFrame(&w,&h);zassert_ptr_ne(NULL,images[mode]);StoreImage(&clear,(u_long *)native[mode]);DrawSync(0);
-        }
-        for(unsigned mode=1;mode<LEN(images);++mode)zassert_s32_eq(0,memcmp(native[0],native[mode],sizeof(native[0])));
-        if(scale==1){
-            for(unsigned mode=1;mode<LEN(images);++mode)zassert_s32_eq(0,memcmp(images[0],images[mode],(size_t)w*h*3));
-        }else{
-            for(unsigned mode=0;mode<3;++mode){
-                const u8 *blue=images[mode]+(96*w+112)*3,*red=images[mode]+(96*w+80)*3;
-                zassert_s32_eq(1,blue[2]>blue[0]+32);zassert_s32_eq(1,red[0]>red[2]+128);
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        return;
+    const uint64_t key = UINT64_C(0xabcdef0123456500);
+    const u8 alpha[] = {64, 127, 255, 0};
+    SDL_Surface* atlas = SDL_CreateSurface(68, 136, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, atlas);
+    char path[512];
+    snprintf(path, sizeof(path), "%spsyz-partial-rgb-%llu.png",
+             SDL_GetBasePath(),
+             (unsigned long long)SDL_GetPerformanceCounter());
+    for (unsigned variant = 0; variant < LEN(alpha); ++variant) {
+        for (int y = 0; y < 136; ++y)
+            for (int x = 0; x < 68; ++x) {
+                u8* p = (u8*)atlas->pixels + y * atlas->pitch + x * 4;
+                p[0] = y < 68 && x < 34 ? 240 : 0;
+                p[1] = y < 68 ? 0 : 255;
+                p[2] = y < 68 && x >= 34 ? 240 : 0;
+                p[3] = y < 68 && x >= 34 ? alpha[variant] : 255;
             }
-            const u8 *transparent=images[3]+(96*w+112)*3;
-            zassert_s32_eq(transparent[0],transparent[1]);zassert_s32_eq(transparent[1],transparent[2]);
-        }
-        for(unsigned mode=0;mode<LEN(images);++mode)free(images[mode]);
+        zassert_s32_eq(1, SDL_SavePNG(atlas, path));
+        zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlas(key + variant, path));
     }
-    Psyz_GpuResetSpriteAtlases();Psyz_GpuRegisterCommandHandler(0xF7,NULL,NULL);Psyz_VideoSetInternalResolution(1);
+    SDL_DestroySurface(atlas);
+    SDL_RemovePath(path);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    for (int scale = 1; scale <= 4; scale += 3) {
+        Psyz_VideoSetInternalResolution(scale);
+        u8* images[4];
+        u16 native[4][64 * 64];
+        int w = 0, h = 0;
+        for (unsigned mode = 0; mode < LEN(images); ++mode) {
+            u16 pixels[256];
+            for (int i = 0; i < 256; ++i)
+                pixels[i] = 0x03e0;
+            RECT texture = {512, 0, 16, 16};
+            LoadImage(&texture, (u_long*)pixels);
+            RECT clear = {0, 0, 64, 64};
+            ClearImage(&clear, 16, 16, 16);
+            DR_TPAGE page;
+            SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+            DrawPrim(&page);
+            struct {
+                u_long address, length;
+                u32 words[7];
+            } packet = {0};
+            uint64_t selected = key + mode;
+            packet.length = 7;
+            packet.words[0] = 0xF7000000u;
+            packet.words[1] = (u32)selected;
+            packet.words[2] = (u32)(selected >> 32);
+            packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+            packet.words[4] = 0x7c808080;
+            packet.words[5] = 16u | (16u << 16);
+            packet.words[6] = 0;
+            termPrim(&packet);
+            DrawOTag((OT_TYPE*)&packet);
+            extern void Psyz_PgxpNextFrame(void);
+            Psyz_PgxpNextFrame();
+            DrawSync(0);
+            images[mode] = Psyz_VideoAllocRenderedFrame(&w, &h);
+            zassert_ptr_ne(NULL, images[mode]);
+            StoreImage(&clear, (u_long*)native[mode]);
+            DrawSync(0);
+        }
+        for (unsigned mode = 1; mode < LEN(images); ++mode)
+            zassert_s32_eq(
+                0, memcmp(native[0], native[mode], sizeof(native[0])));
+        if (scale == 1) {
+            for (unsigned mode = 1; mode < LEN(images); ++mode)
+                zassert_s32_eq(
+                    0, memcmp(images[0], images[mode], (size_t)w * h * 3));
+        } else {
+            for (unsigned mode = 0; mode < 3; ++mode) {
+                const u8 *blue = images[mode] + (96 * w + 112) * 3,
+                         *red = images[mode] + (96 * w + 80) * 3;
+                zassert_s32_eq(1, blue[2] > blue[0] + 32);
+                zassert_s32_eq(1, red[0] > red[2] + 128);
+            }
+            const u8* transparent = images[3] + (96 * w + 112) * 3;
+            zassert_s32_eq(transparent[0], transparent[1]);
+            zassert_s32_eq(transparent[1], transparent[2]);
+        }
+        for (unsigned mode = 0; mode < LEN(images); ++mode)
+            free(images[mode]);
+    }
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_VideoSetInternalResolution(1);
 #endif
 }
 
@@ -2047,7 +2926,8 @@ ZTEST(gpu, vram_dump_uses_native_coordinates) {
     for (int i = 0; i < 4; ++i) {
         int offset = ((rect.y + i / 2) * width + rect.x + i % 2) * 3;
         for (int channel = 0; channel < 3; ++channel)
-            zexpect_u8_eq(i == channel || i == 3 ? 255 : 0, pixels[offset + channel]);
+            zexpect_u8_eq(
+                i == channel || i == 3 ? 255 : 0, pixels[offset + channel]);
     }
     free(pixels);
 #endif
@@ -2084,7 +2964,8 @@ ZTEST(gpu, rgb24_display_reads_packed_vram_bytes) {
 #ifdef __PSP__
         if (width == 320) {
             int rendered_w, rendered_h;
-            u8* rendered = Psyz_VideoAllocRenderedFrame(&rendered_w, &rendered_h);
+            u8* rendered =
+                Psyz_VideoAllocRenderedFrame(&rendered_w, &rendered_h);
             zassert_ptr_ne(NULL, rendered);
             zassert_s32_eq(320, rendered_w);
             zassert_s32_eq(240, rendered_h);
@@ -4088,8 +4969,7 @@ ZTEST(gpu, vsync_callbacks_run_in_channel_order) {
 ZTEST(gpu, native_polygon_left_edge_coverage) {
     static const short xy[3][2] = {{3, 200}, {-3, 198}, {5, 191}};
     static const unsigned order[6][3] = {
-        {0, 1, 2}, {0, 2, 1}, {1, 0, 2},
-        {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+        {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
     static const short shift[] = {0, 1, 3};
     DRAWENV env;
     SetDefDrawEnv(&env, 0, 0, 320, 224);
@@ -4099,13 +4979,13 @@ ZTEST(gpu, native_polygon_left_edge_coverage) {
     RECT area = {0, 0, 320, 224}, sample = {0, 198, 12, 3};
     _Alignas(8) u16 pixels[12 * 3];
     for (unsigned offset = 0; offset < LEN(shift); offset++) {
-        for (unsigned permutation = 0; permutation < LEN(order); permutation++) {
+        for (unsigned permutation = 0; permutation < LEN(order);
+             permutation++) {
             ClearImage(&area, 248, 0, 0);
             POLY_F3 polygon = {0};
             setPolyF3(&polygon);
             setRGB0(&polygon, 0, 0, 248);
-            setXY3(&polygon,
-                   xy[order[permutation][0]][0] + shift[offset],
+            setXY3(&polygon, xy[order[permutation][0]][0] + shift[offset],
                    xy[order[permutation][0]][1],
                    xy[order[permutation][1]][0] + shift[offset],
                    xy[order[permutation][1]][1],
@@ -4126,7 +5006,9 @@ ZTEST(gpu, native_polygon_left_edge_coverage) {
  * move an owned corner inward. These interior samples caught that regression
  * on a four-bit Vulkan rasterizer; they require no original texture assets. */
 ZTEST(gpu, native_polygon_quantized_corner_coverage) {
-    static const struct { short xy[6], x, y; } cases[] = {
+    static const struct {
+        short xy[6], x, y;
+    } cases[] = {
         {{167, 118, 164, 116, 165, 116}, 164, 116},
         {{155, 126, 163, 122, 164, 124}, 161, 123},
         {{165, 120, 162, 136, 164, 124}, 163, 130},
@@ -4140,8 +5022,7 @@ ZTEST(gpu, native_polygon_quantized_corner_coverage) {
         {{17, 201, 11, 192, 10, 189}, 11, 192},
     };
     static const unsigned order[6][3] = {
-        {0, 1, 2}, {0, 2, 1}, {1, 0, 2},
-        {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+        {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
     DRAWENV env;
     SetDefDrawEnv(&env, 0, 0, 320, 224);
     env.dtd = 0;
@@ -4150,18 +5031,18 @@ ZTEST(gpu, native_polygon_quantized_corner_coverage) {
     RECT area = {0, 0, 320, 224};
     _Alignas(8) u16 pixels[2];
     for (unsigned i = 0; i < LEN(cases); i++) {
-        for (unsigned permutation = 0; permutation < LEN(order); permutation++) {
+        for (unsigned permutation = 0; permutation < LEN(order);
+             permutation++) {
             ClearImage(&area, 248, 0, 0);
             POLY_F3 polygon = {0};
             setPolyF3(&polygon);
             setRGB0(&polygon, 0, 0, 248);
-            setXY3(&polygon,
-                   cases[i].xy[order[permutation][0]*2],
-                   cases[i].xy[order[permutation][0]*2+1],
-                   cases[i].xy[order[permutation][1]*2],
-                   cases[i].xy[order[permutation][1]*2+1],
-                   cases[i].xy[order[permutation][2]*2],
-                   cases[i].xy[order[permutation][2]*2+1]);
+            setXY3(&polygon, cases[i].xy[order[permutation][0] * 2],
+                   cases[i].xy[order[permutation][0] * 2 + 1],
+                   cases[i].xy[order[permutation][1] * 2],
+                   cases[i].xy[order[permutation][1] * 2 + 1],
+                   cases[i].xy[order[permutation][2] * 2],
+                   cases[i].xy[order[permutation][2] * 2 + 1]);
             DrawPrim(&polygon);
             DrawSync(0);
             RECT sample = {cases[i].x, cases[i].y, 2, 1};
@@ -4255,7 +5136,7 @@ ZTEST(gpu, ps1_polygon_attribute_gradients) {
     if (single_scale) {
         zassert_s32_eq(1, strlen(single_scale));
         zassert_s32_eq(1, single_scale[0] >= '1' &&
-                           (unsigned)(single_scale[0] - '0') <= scales);
+                              (unsigned)(single_scale[0] - '0') <= scales);
         first_scale = scales = (unsigned)(single_scale[0] - '0');
     }
     for (unsigned scale = first_scale; scale <= scales; ++scale) {
@@ -4329,28 +5210,40 @@ ZTEST(gpu, ps1_polygon_attribute_gradients) {
                         /* Preserve procedural fixture pixels on mismatch, so
                          * backend rounding failures can be compared directly.
                          * The opt-in also records passing reference renders. */
-                        if (hash != expected[test] || getenv("PSYZ_DUMP_POLYGON_PIXELS")) {
+                        if (hash != expected[test] ||
+                            getenv("PSYZ_DUMP_POLYGON_PIXELS")) {
                             char path[160];
-                            snprintf(path, sizeof(path), "expected/ps1-attributes-s%u-d%u-sh%u-k%u-p%u.actual.bin",
+                            snprintf(path, sizeof(path),
+                                     "expected/"
+                                     "ps1-attributes-s%u-d%u-sh%u-k%u-p%u."
+                                     "actual.bin",
                                      scale, dither, shape, kind, permutation);
-                            FILE *file = fopen(path, "wb");
+                            FILE* file = fopen(path, "wb");
                             if (file) {
-                                if (fwrite(pixels, sizeof(pixels), 1, file) != 1)
+                                if (fwrite(pixels, sizeof(pixels), 1, file) !=
+                                    1)
                                     fprintf(stderr, "Cannot write %s\n", path);
                                 fclose(file);
                             }
                             unsigned char rgb[64 * 48 * 3];
                             for (unsigned i = 0; i < 64 * 48; ++i) {
                                 rgb[3 * i] = ((pixels[i] >> 0) & 31) * 255 / 31;
-                                rgb[3 * i + 1] = ((pixels[i] >> 5) & 31) * 255 / 31;
-                                rgb[3 * i + 2] = ((pixels[i] >> 10) & 31) * 255 / 31;
+                                rgb[3 * i + 1] =
+                                    ((pixels[i] >> 5) & 31) * 255 / 31;
+                                rgb[3 * i + 2] =
+                                    ((pixels[i] >> 10) & 31) * 255 / 31;
                             }
-                            snprintf(path, sizeof(path), "expected/ps1-attributes-s%u-d%u-sh%u-k%u-p%u.actual.png",
+                            snprintf(path, sizeof(path),
+                                     "expected/"
+                                     "ps1-attributes-s%u-d%u-sh%u-k%u-p%u."
+                                     "actual.png",
                                      scale, dither, shape, kind, permutation);
-                            SDL_Surface *surface = SDL_CreateSurfaceFrom(64, 48, SDL_PIXELFORMAT_RGB24, rgb, 64 * 3);
+                            SDL_Surface* surface = SDL_CreateSurfaceFrom(
+                                64, 48, SDL_PIXELFORMAT_RGB24, rgb, 64 * 3);
                             if (surface) {
                                 if (!SDL_SavePNG(surface, path))
-                                    fprintf(stderr, "Cannot write %s: %s\n", path, SDL_GetError());
+                                    fprintf(stderr, "Cannot write %s: %s\n",
+                                            path, SDL_GetError());
                                 SDL_DestroySurface(surface);
                             }
                         }

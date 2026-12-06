@@ -2107,7 +2107,8 @@ ZTEST(gte_pgxp_store, unmatched_store_clears_ordinary_same_frame_owner) {
     zexpect_s32_eq(0, Psyz_PgxpLookupVertex(&packet, old, &x, &y, &w));
 }
 
-ZTEST(gte_pgxp_store, matched_projection_replaces_owner_without_losing_precision) {
+ZTEST(gte_pgxp_store,
+      matched_projection_replaces_owner_without_losing_precision) {
     SVECTOR first = {3, 7, 513, 0}, second = {100, 200, 600, 0};
     unsigned int packet, reference;
     float x, y, w, expected_x, expected_y, expected_w;
@@ -2117,7 +2118,8 @@ ZTEST(gte_pgxp_store, matched_projection_replaces_owner_without_losing_precision
     gte_ldv0(&second);
     gte_rtps();
     Psyz_GteStoreSxyTo(14, &reference);
-    zassert_s32_eq(1, Psyz_PgxpLookupVertex(&reference, reference, &expected_x, &expected_y, &expected_w));
+    zassert_s32_eq(1, Psyz_PgxpLookupVertex(&reference, reference, &expected_x,
+                                            &expected_y, &expected_w));
     Psyz_GteStoreSxyTo(14, &packet);
     zexpect_u32_eq(reference, packet);
     zassert_s32_eq(1, Psyz_PgxpLookupVertex(&packet, packet, &x, &y, &w));
