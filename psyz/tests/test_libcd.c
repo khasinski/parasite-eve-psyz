@@ -1321,13 +1321,13 @@ ZTEST(libcd_playback, media_replacement_retires_xa_decoder) {
     check_media_retires_audio(1);
 }
 
-ZTEST(libcd_playback, xa_image_refill_ignores_movie_file_cursor) {
-    unsigned short* raw = test_calloc(8 * SECTOR_SIZE / 2, 2);
+static void check_xa_refill_after_movie_read(int sectors) {
+    unsigned short* raw = test_calloc(sectors * SECTOR_SIZE / 2, 2);
     short out[4096 * 2];
     u_long movie[2048 / 4];
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < sectors; ++i)
         build_xa_sector((unsigned char*)raw + i * SECTOR_SIZE, i);
-    mount_bin_cue_pair(raw, 8 * SECTOR_SIZE / 2, "MODE2/2352");
+    mount_bin_cue_pair(raw, sectors * SECTOR_SIZE / 2, "MODE2/2352");
     CdReset(1);
     u_char mode = CdlModeRT | CdlModeSF, filter[2] = {1, 0};
     CdlLOC loc;
@@ -1339,13 +1339,22 @@ ZTEST(libcd_playback, xa_image_refill_ignores_movie_file_cursor) {
     zassert_s32_eq(256, Psyz_CdPullSamples(out, 256));
     /* Movie reads share track_file but must not move XA's logical cursor.
      * Reading the final sector leaves the FILE at EOF, making a sequential
-     * audio refill fail even though seven XA sectors remain unconsumed. */
-    CdIntToPos(7, &loc);
+     * audio refill fail while XA still has a sector to consume. */
+    CdIntToPos(sectors - 1, &loc);
     CdControlB(CdlSetloc, (u_char*)&loc, NULL);
     zassert_s32_ne(0, CdRead(1, movie, 0));
     zassert_s32_eq(4096, Psyz_CdPullSamples(out, 4096));
     for (int i = 0; i < 4096 * 2; ++i)
         zexpect_s16_eq(0x1000, out[i]);
+}
+
+ZTEST(libcd_playback, xa_image_refill_ignores_movie_file_cursor) {
+    check_xa_refill_after_movie_read(8);
+}
+
+ZTEST(libcd_playback, xa_image_refill_after_movie_reads_next_audio_sector) {
+    /* The bulk read starts at XA's next sector and advances the shared file. */
+    check_xa_refill_after_movie_read(2);
 }
 
 #ifdef PSYZ_TEST_CD_IO
