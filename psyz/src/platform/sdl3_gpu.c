@@ -1581,13 +1581,13 @@ static void SubmitFrame(void) {
             frame_presented = false;
         return;
     }
-    SDL_GPUFence** fence = &frame_fences[frame_fence_idx];
-    if (*fence) {
-        if (!SDL_WaitForGPUFences(device, true, fence, 1)) {
+    SDL_GPUFence* old_fence = frame_fences[frame_fence_idx];
+    if (old_fence) {
+        if (!SDL_WaitForGPUFences(device, true, &old_fence, 1)) {
+            quarantined_fence = old_fence;
             GpuFail("frame SDL_WaitForGPUFences", true);
             return;
         }
-        SDL_ReleaseGPUFence(device, *fence);
     }
     SDL_GPUCommandBuffer* cmd = pending_cmd;
     pending_cmd = NULL;
@@ -1595,8 +1595,16 @@ static void SubmitFrame(void) {
         driver_present_pending = false;
         PaceDriverPresent();
     }
-    *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-    if (!*fence) {
+    SDL_GPUFence* new_fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    /* Release the waited fence only after submitting cmd. SDL3's Metal backend
+     * cleans completed command buffers during Submit (not WaitForFences), so
+     * releasing before Submit returns the fence to a LIFO pool where the next
+     * Submit reuses it and hides the completed command buffer from cleanup. */
+    if (old_fence) {
+        SDL_ReleaseGPUFence(device, old_fence);
+    }
+    frame_fences[frame_fence_idx] = new_fence;
+    if (!new_fence) {
         quarantined_cmd = cmd;
         GpuFail("frame submit/fence", true);
         return;
@@ -1625,16 +1633,16 @@ static bool SubmitCmdAndWait(void) {
         driver_present_pending = false;
         PaceDriverPresent();
     }
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-    if (!fence) {
+    /* Submit without acquiring a fence and wait for idle so Metal cleans
+     * submitted command buffers and releases transient transfer buffers
+     * immediately instead of leaking a recycled fence slot. */
+    if (!SDL_SubmitGPUCommandBuffer(cmd)) {
         quarantined_cmd = cmd;
-        return GpuFail("submit/fence", true);
+        return GpuFail("SDL_SubmitGPUCommandBuffer", true);
     }
-    if (!SDL_WaitForGPUFences(device, true, &fence, 1)) {
-        quarantined_fence = fence;
-        return GpuFail("SDL_WaitForGPUFences", true);
+    if (!SDL_WaitForGPUIdle(device)) {
+        return GpuFail("SDL_WaitForGPUIdle", true);
     }
-    SDL_ReleaseGPUFence(device, fence);
     RecordPresentedCommit();
     return true;
 }
