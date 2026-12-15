@@ -5258,6 +5258,451 @@ ZTEST(gpu, ps1_polygon_attribute_gradients) {
     zassert_s32_eq(0, Psyz_VideoSetInternalResolution(1));
 }
 
+/* Extra texture banks: a model must look the same whether its texture and
+ * palette are in the VRAM or at the same place in a bank, whatever the VRAM and
+ * the other banks hold there. */
+#if defined(__psyz) && !defined(__PSP__)
+enum { BANK_COLS = 128, BANK_ROWS = 256, BANK_X = 512, BANK_CLUT_Y = 400 };
+static u16 bank_texels[BANK_ROWS * BANK_COLS];
+static u16 bank_clut[256], bank_junk[BANK_ROWS * BANK_COLS];
+
+static void BankMakeTexture(int mode) {
+    const int shift = 2 - mode, bits = mode == 0 ? 4 : mode == 1 ? 8 : 16;
+    for (int i = 0; i < 256; ++i)
+        bank_clut[i] = (u16)((i & 15) * 2 | (31 - (i & 15) * 2) << 5 |
+                             ((i * 7) & 31) << 10 | (i & 1) << 15);
+    for (int i = 0; i < BANK_ROWS * BANK_COLS; ++i)
+        bank_junk[i] = 0x7C1F;
+    memcpy(bank_texels, bank_junk, sizeof(bank_texels));
+    /* Only 128x128 texels are the picture, so reading past them shows. */
+    for (int v = 0; v < 128; ++v) {
+        for (int u = 0; u < 128; ++u) {
+            int at = v * BANK_COLS + (u >> shift);
+            int border = u < 4 || v < 4 || u > 123 || v > 123;
+            int value = border ? 1 : ((u / 16) ^ (v / 16)) + (u * v / 900) + 2;
+            if (mode == 2) {
+                bank_texels[at] = bank_clut[value & 15];
+                continue;
+            }
+            value = mode == 0 ? value & 15 : value * 5 & 255;
+            int low = (u & ((1 << shift) - 1)) * bits;
+            bank_texels[at] =
+                (u16)((bank_texels[at] & ~(((1 << bits) - 1) << low)) |
+                      value << low);
+        }
+    }
+}
+
+static void BankGteMatrix(void) {
+    extern void Psyz_GteCtrlWrite(unsigned int, unsigned int);
+    /* Turned about 35 degrees down and 40 degrees to the side, 4.12 fixed. */
+    const short m[9] = {3138, 0, 2633, 1510, 3355, -1800, -2157, 2349, 2570};
+    Psyz_GteCtrlWrite(0, (u16)m[0] | (u32)(u16)m[1] << 16);
+    Psyz_GteCtrlWrite(1, (u16)m[2] | (u32)(u16)m[3] << 16);
+    Psyz_GteCtrlWrite(2, (u16)m[4] | (u32)(u16)m[5] << 16);
+    Psyz_GteCtrlWrite(3, (u16)m[6] | (u32)(u16)m[7] << 16);
+    Psyz_GteCtrlWrite(4, (u16)m[8]);
+    Psyz_GteCtrlWrite(5, 0);
+    Psyz_GteCtrlWrite(6, 0);
+    Psyz_GteCtrlWrite(7, 400);
+    Psyz_GteCtrlWrite(24, 128u << 16);
+    Psyz_GteCtrlWrite(25, 120u << 16);
+    Psyz_GteCtrlWrite(26, 256);
+}
+
+/* Draws a cube and returns the picture shown. */
+static unsigned char* BankDrawCube(
+    u16 tpage, u16 clut, int semi, int* w, int* h, u16* native) {
+    extern void Psyz_PgxpNextFrame(void);
+    extern void Psyz_GteDataWrite(unsigned int, unsigned int);
+    extern void Psyz_GteCommand(unsigned int);
+    extern void Psyz_GteStoreSxyTo(unsigned int, void*);
+    static const signed char corner[6][4][3] = {
+        {{-1, -1, -1}, {1, -1, -1}, {-1, 1, -1}, {1, 1, -1}},
+        {{1, -1, 1}, {-1, -1, 1}, {1, 1, 1}, {-1, 1, 1}},
+        {{-1, -1, 1}, {-1, -1, -1}, {-1, 1, 1}, {-1, 1, -1}},
+        {{1, -1, -1}, {1, -1, 1}, {1, 1, -1}, {1, 1, 1}},
+        {{-1, -1, 1}, {1, -1, 1}, {-1, -1, -1}, {1, -1, -1}},
+        {{-1, 1, -1}, {1, 1, -1}, {-1, 1, 1}, {1, 1, 1}}};
+    RECT screen = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+    static POLY_FT4 faces[6];
+    Psyz_PgxpNextFrame();
+    ClearImage(&screen, 16, 24, 48);
+    BankGteMatrix();
+    for (int f = 0; f < 6; ++f) {
+        POLY_FT4* p = &faces[f];
+        memset(p, 0, sizeof(*p));
+        setPolyFT4(p);
+        setSemiTrans(p, semi);
+        setRGB0(p, 80 + f * 12, 80 + f * 12, 80 + f * 12);
+        setUVWH(p, 0, 0, 127, 127);
+        p->tpage = tpage;
+        p->clut = clut;
+        void* dest[4] = {&p->x0, &p->x1, &p->x2, &p->x3};
+        for (int i = 0; i < 4; ++i) {
+            const signed char* c = corner[f][i];
+            Psyz_GteDataWrite(
+                0, (u16)(c[0] * 100) | (u32)(u16)(c[1] * 100) << 16);
+            Psyz_GteDataWrite(1, (u16)(c[2] * 100));
+            Psyz_GteCommand(0x180001);
+            Psyz_GteStoreSxyTo(14, dest[i]);
+        }
+        int area = (p->x1 - p->x0) * (p->y2 - p->y0) -
+                   (p->y1 - p->y0) * (p->x2 - p->x0);
+        if (area > 0)
+            DrawPrim(p);
+    }
+    DrawSync(0);
+    StoreImage(&screen, (u_long*)native);
+    DrawSync(0);
+    return Psyz_VideoAllocRenderedFrame(w, h);
+}
+
+static void BankFill(int bank, const u16* texels, const u16* clut) {
+    if (bank) {
+        zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(
+                              bank, BANK_X, 0, BANK_COLS, BANK_ROWS, texels));
+        zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(
+                              bank, BANK_X, BANK_CLUT_Y, 256, 1, clut));
+        return;
+    }
+    RECT page = {BANK_X, 0, BANK_COLS, BANK_ROWS};
+    RECT palette = {BANK_X, BANK_CLUT_Y, 256, 1};
+    LoadImage(&page, (u_long*)texels);
+    LoadImage(&palette, (u_long*)clut);
+    DrawSync(0);
+}
+#endif
+
+ZTEST(gpu, extra_texture_bank_draws_model_like_vram) {
+#if defined(__psyz) && !defined(__PSP__)
+    static u16 native[2][SCREEN_WIDTH * SCREEN_HEIGHT];
+    const char* save = getenv("PSYZ_SAVE_BANK_CUBE");
+    const char* headless = getenv("PSYZ_HEADLESS");
+    const int software = headless && !strcmp(headless, "1");
+    if (!Psyz_GpuGetExtraTextureBankCount())
+        zskip("renderer has no extra texture banks");
+    const int last = Psyz_GpuGetExtraTextureBankCount();
+    unsigned compared = 0;
+    for (int config = 0; config < (software ? 1 : 5); ++config) {
+        const int scale[] = {1, 2, 4, 2, 4};
+        Psyz_VideoSetInternalResolution(scale[config]);
+        Psyz_VideoSetGeometryCorrection(config >= 3);
+        Psyz_VideoSetModelFiltering(config >= 3);
+        Psyz_VideoSetAntialiasing(config == 4);
+        for (int mode = 0; mode < 3; ++mode) {
+            BankMakeTexture(mode);
+            const u16 clut = GetClut(BANK_X, BANK_CLUT_Y);
+            for (int semi = 0; semi < 3; ++semi) {
+                const u16 page = GetTPage(mode, semi ? semi - 1 : 0, BANK_X, 0);
+                int w, h, w2, h2;
+                BankFill(0, bank_texels, bank_clut);
+                unsigned char* expected =
+                    BankDrawCube(page, clut, semi, &w, &h, native[0]);
+                zassert_ptr_ne(NULL, expected);
+                /* Nothing is loaded yet: the bits change nothing. */
+                unsigned char* ignored = BankDrawCube(
+                    page | PSYZ_TPAGE_BANK(3), clut, semi, &w2, &h2, native[1]);
+                zassert_ptr_ne(NULL, ignored);
+                zassert_s32_eq(w, w2);
+                zassert_s32_eq(h, h2);
+                zassert_s32_eq(0, memcmp(expected, ignored, (size_t)w * h * 3));
+                free(ignored);
+                BankFill(0, bank_junk, bank_junk);
+                for (int n = 1; n <= last; ++n)
+                    BankFill(n, bank_junk, bank_junk);
+                unsigned char* junk =
+                    BankDrawCube(page, clut, semi, &w2, &h2, native[1]);
+                zassert_s32_ne(0, memcmp(expected, junk, (size_t)w * h * 3));
+                free(junk);
+                const int banks[] = {1, 4, last};
+                for (int n = 0; n < 3; ++n) {
+                    BankFill(banks[n], bank_texels, bank_clut);
+                    unsigned char* actual =
+                        BankDrawCube(page | PSYZ_TPAGE_BANK(banks[n]), clut,
+                                     semi, &w2, &h2, native[1]);
+                    zassert_ptr_ne(NULL, actual);
+                    zassert_s32_eq(w, w2);
+                    zassert_s32_eq(h, h2);
+                    zassert_s32_eq(
+                        0, memcmp(expected, actual, (size_t)w * h * 3));
+                    zassert_s32_eq(
+                        0, memcmp(native[0], native[1], sizeof(native[0])));
+                    BankFill(banks[n], bank_junk, bank_junk);
+                    ++compared;
+                    if (save && config == 2 && mode == 1 && n == 0 &&
+                        semi < 2) {
+                        for (int k = 0; k < 2; ++k) {
+                            char path[512];
+                            snprintf(path, sizeof(path), "%s/cube-%d-%s.png",
+                                     save, semi, k ? "extra" : "vram");
+                            SDL_Surface* s = SDL_CreateSurfaceFrom(
+                                w, h, SDL_PIXELFORMAT_RGB24,
+                                k ? actual : expected, w * 3);
+                            SDL_SavePNG(s, path);
+                            SDL_DestroySurface(s);
+                        }
+                    }
+                    free(actual);
+                }
+                free(expected);
+                for (int n = 1; n <= last; ++n)
+                    zassert_s32_eq(0, Psyz_GpuClearExtraTextureBank(n));
+            }
+        }
+    }
+    printf(
+        "Extra texture banks: %u pictures identical to the VRAM's\n", compared);
+    Psyz_VideoSetAntialiasing(0);
+    Psyz_VideoSetModelFiltering(0);
+    Psyz_VideoSetGeometryCorrection(0);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires PsyZ");
+#endif
+}
+
+ZTEST(gpu, extra_texture_bank_rejects_bad_areas) {
+#if defined(__psyz) && !defined(__PSP__)
+    if (!Psyz_GpuGetExtraTextureBankCount())
+        zskip("renderer has no extra texture banks");
+    const int last = Psyz_GpuGetExtraTextureBankCount();
+    u16 pixel[4] = {0};
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(0, 0, 0, 1, 1, pixel));
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(last + 1, 0, 0, 1, 1, pixel));
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(1, -1, 0, 1, 1, pixel));
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(1, 1023, 0, 2, 1, pixel));
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(1, 0, 511, 1, 2, pixel));
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(1, 0, 0, 0, 1, pixel));
+    zexpect_s32_eq(-1, Psyz_GpuLoadExtraTexture(1, 0, 0, 1, 1, NULL));
+    zexpect_s32_eq(0, Psyz_GpuLoadExtraTexture(last, 1022, 510, 2, 2, pixel));
+    zexpect_s32_eq(0, Psyz_GpuClearExtraTextureBank(last));
+    zexpect_s32_eq(0, Psyz_GpuClearExtraTextureBank(last));
+    zexpect_s32_eq(-1, Psyz_GpuClearExtraTextureBank(0));
+#else
+    zskip("requires PsyZ");
+#endif
+}
+
+ZTEST(gpu, extra_texture_bank_survives_graphics_restart) {
+#if defined(__psyz) && !defined(__PSP__)
+    if (!Psyz_GpuGetExtraTextureBankCount())
+        zskip("renderer has no extra texture banks");
+    extern void ResetPlatform(void);
+    static u16 native[2][SCREEN_WIDTH * SCREEN_HEIGHT];
+    const u16 page = GetTPage(1, 0, BANK_X, 0) | PSYZ_TPAGE_BANK(2);
+    const u16 clut = GetClut(BANK_X, BANK_CLUT_Y);
+    int w, h, w2, h2;
+    BankMakeTexture(1);
+    BankFill(2, bank_texels, bank_clut);
+    unsigned char* before = BankDrawCube(page, clut, 0, &w, &h, native[0]);
+    zassert_ptr_ne(NULL, before);
+    ResetPlatform();
+    gpu_setup();
+    unsigned char* after = BankDrawCube(page, clut, 0, &w2, &h2, native[1]);
+    zassert_ptr_ne(NULL, after);
+    zassert_s32_eq(w, w2);
+    zassert_s32_eq(h, h2);
+    zexpect_s32_eq(0, memcmp(before, after, (size_t)w * h * 3));
+    zexpect_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+    Psyz_GpuClearExtraTextureBank(2);
+    unsigned char* cleared = BankDrawCube(page, clut, 0, &w2, &h2, native[1]);
+    zassert_ptr_ne(NULL, cleared);
+    zexpect_s32_ne(0, memcmp(before, cleared, (size_t)w * h * 3));
+    free(before);
+    free(after);
+    free(cleared);
+#else
+    zskip("requires the SDL GPU renderer");
+#endif
+}
+
+ZTEST(gpu, extra_texture_bank_keeps_otag_order) {
+#if defined(__psyz) && !defined(__PSP__)
+    if (!Psyz_GpuGetExtraTextureBankCount())
+        zskip("renderer has no extra texture banks");
+    static u16 native[2][SCREEN_WIDTH * SCREEN_HEIGHT];
+    static POLY_FT4 faces[6];
+    const u16 page = GetTPage(1, 0, BANK_X, 0) | PSYZ_TPAGE_BANK(1);
+    const u16 clut = GetClut(BANK_X, BANK_CLUT_Y);
+    RECT screen = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+    int w, h, w2, h2;
+    BankMakeTexture(1);
+    BankFill(0, bank_junk, bank_junk);
+    BankFill(1, bank_texels, bank_clut);
+    unsigned char* expected = BankDrawCube(page, clut, 0, &w, &h, native[0]);
+    zassert_ptr_ne(NULL, expected);
+    for (int clear_after = 0; clear_after < 2; ++clear_after) {
+        extern void Psyz_PgxpNextFrame(void);
+        extern void Psyz_GteDataWrite(unsigned int, unsigned int);
+        extern void Psyz_GteCommand(unsigned int);
+        extern void Psyz_GteStoreSxyTo(unsigned int, void*);
+        static const signed char corner[6][4][3] = {
+            {{-1, -1, -1}, {1, -1, -1}, {-1, 1, -1}, {1, 1, -1}},
+            {{1, -1, 1}, {-1, -1, 1}, {1, 1, 1}, {-1, 1, 1}},
+            {{-1, -1, 1}, {-1, -1, -1}, {-1, 1, 1}, {-1, 1, -1}},
+            {{1, -1, -1}, {1, -1, 1}, {1, 1, -1}, {1, 1, 1}},
+            {{-1, -1, 1}, {1, -1, 1}, {-1, -1, -1}, {1, -1, -1}},
+            {{-1, 1, -1}, {1, 1, -1}, {-1, 1, 1}, {1, 1, 1}}};
+        BankFill(1, bank_texels, bank_clut);
+        Psyz_PgxpNextFrame();
+        ClearImage(&screen, 16, 24, 48);
+        ClearOTagR(db[0].ot, OTSIZE);
+        BankGteMatrix();
+        for (int f = 0; f < 6; ++f) {
+            POLY_FT4* p = &faces[f];
+            memset(p, 0, sizeof(*p));
+            setPolyFT4(p);
+            setSemiTrans(p, 0);
+            setRGB0(p, 80 + f * 12, 80 + f * 12, 80 + f * 12);
+            setUVWH(p, 0, 0, 127, 127);
+            p->tpage = page;
+            p->clut = clut;
+            void* dest[4] = {&p->x0, &p->x1, &p->x2, &p->x3};
+            for (int i = 0; i < 4; ++i) {
+                const signed char* c = corner[f][i];
+                Psyz_GteDataWrite(
+                    0, (u16)(c[0] * 100) | (u32)(u16)(c[1] * 100) << 16);
+                Psyz_GteDataWrite(1, (u16)(c[2] * 100));
+                Psyz_GteCommand(0x180001);
+                Psyz_GteStoreSxyTo(14, dest[i]);
+            }
+            int area = (p->x1 - p->x0) * (p->y2 - p->y0) -
+                       (p->y1 - p->y0) * (p->x2 - p->x0);
+            if (area > 0)
+                addPrim(&db[0].ot[0], p);
+        }
+        DrawOTag(&db[0].ot[OTSIZE - 1]);
+        /* Mutate or clear the bank before DrawSync(0): queued OT primitives
+         * must still draw with the earlier bank contents. */
+        if (clear_after)
+            zassert_s32_eq(0, Psyz_GpuClearExtraTextureBank(1));
+        else
+            BankFill(1, bank_junk, bank_junk);
+        DrawSync(0);
+        StoreImage(&screen, (u_long*)native[1]);
+        DrawSync(0);
+        unsigned char* actual = Psyz_VideoAllocRenderedFrame(&w2, &h2);
+        zassert_ptr_ne(NULL, actual);
+        zassert_s32_eq(w, w2);
+        zassert_s32_eq(h, h2);
+        zexpect_s32_eq(0, memcmp(expected, actual, (size_t)w * h * 3));
+        zexpect_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+        free(actual);
+    }
+    Psyz_GpuClearExtraTextureBank(1);
+    free(expected);
+#else
+    zskip("requires PsyZ");
+#endif
+}
+
+ZTEST(gpu, extra_texture_bank_clut_high_bit_and_lower_page) {
+#if defined(__psyz) && !defined(__PSP__)
+    if (!Psyz_GpuGetExtraTextureBankCount())
+        zskip("renderer has no extra texture banks");
+    static u16 native[2][SCREEN_WIDTH * SCREEN_HEIGHT];
+    const u16 page = GetTPage(1, 0, BANK_X, 0);
+    const u16 clut = GetClut(BANK_X, BANK_CLUT_Y);
+    int w, h, w2, h2;
+    BankMakeTexture(1);
+    /* Bit 15 of CLUT is ignored on PS1 and must not spill into bank + 1. */
+    BankFill(0, bank_texels, bank_clut);
+    BankFill(1, bank_junk, bank_junk);
+    unsigned char* expected = BankDrawCube(page, clut, 0, &w, &h, native[0]);
+    zassert_ptr_ne(NULL, expected);
+    unsigned char* vram_hi =
+        BankDrawCube(page, (u16)(clut | 0x8000u), 0, &w2, &h2, native[1]);
+    zassert_ptr_ne(NULL, vram_hi);
+    zassert_s32_eq(w, w2);
+    zassert_s32_eq(h, h2);
+    zexpect_s32_eq(0, memcmp(expected, vram_hi, (size_t)w * h * 3));
+    zexpect_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+    free(vram_hi);
+    BankFill(0, bank_junk, bank_junk);
+    BankFill(1, bank_texels, bank_clut);
+    BankFill(2, bank_junk, bank_junk);
+    unsigned char* bank_hi =
+        BankDrawCube(page | PSYZ_TPAGE_BANK(1), (u16)(clut | 0x8000u), 0, &w2,
+                     &h2, native[1]);
+    zassert_ptr_ne(NULL, bank_hi);
+    zassert_s32_eq(w, w2);
+    zassert_s32_eq(h, h2);
+    zexpect_s32_eq(0, memcmp(expected, bank_hi, (size_t)w * h * 3));
+    zexpect_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+    free(bank_hi);
+    free(expected);
+    Psyz_GpuClearExtraTextureBank(1);
+    Psyz_GpuClearExtraTextureBank(2);
+
+    /* Bottom-half texture page (ty = 256) in an extra bank. */
+    const u16 lower_page = GetTPage(1, 0, BANK_X, 256);
+    const u16 lower_clut = GetClut(BANK_X, 100);
+    RECT vram_page = {BANK_X, 256, BANK_COLS, BANK_ROWS};
+    RECT vram_pal = {BANK_X, 100, 256, 1};
+    LoadImage(&vram_page, (u_long*)bank_texels);
+    LoadImage(&vram_pal, (u_long*)bank_clut);
+    DrawSync(0);
+    expected = BankDrawCube(lower_page, lower_clut, 0, &w, &h, native[0]);
+    zassert_ptr_ne(NULL, expected);
+    LoadImage(&vram_page, (u_long*)bank_junk);
+    LoadImage(&vram_pal, (u_long*)bank_junk);
+    DrawSync(0);
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(
+                          1, BANK_X, 256, BANK_COLS, BANK_ROWS, bank_texels));
+    zassert_s32_eq(
+        0, Psyz_GpuLoadExtraTexture(1, BANK_X, 100, 256, 1, bank_clut));
+    unsigned char* actual = BankDrawCube(
+        lower_page | PSYZ_TPAGE_BANK(1), lower_clut, 0, &w2, &h2, native[1]);
+    zassert_ptr_ne(NULL, actual);
+    zassert_s32_eq(w, w2);
+    zassert_s32_eq(h, h2);
+    zexpect_s32_eq(0, memcmp(expected, actual, (size_t)w * h * 3));
+    zexpect_s32_eq(0, memcmp(native[0], native[1], sizeof(native[0])));
+    Psyz_GpuClearExtraTextureBank(1);
+    free(expected);
+    free(actual);
+#else
+    zskip("requires PsyZ");
+#endif
+}
+
+ZTEST(gpu, extra_texture_bank_disjoint_in_software_2x) {
+#if defined(PSYZ_TEST_SDL_GPU) && !defined(__EMSCRIPTEN__)
+    const char* headless = getenv("PSYZ_HEADLESS");
+    if (!headless || strcmp(headless, "1") != 0)
+        zskip("requires software rasterizer (PSYZ_HEADLESS=1)");
+    extern void SoftwareRasterizer_Begin2x(int, int, int, int, int);
+    extern unsigned char* SoftwareRasterizer_Alloc2x(int, int, int, int, int);
+    extern void SoftwareRasterizer_ReleaseGeometryFrame(void*);
+    extern void SoftwareRasterizer_FreeGeometry(void);
+    static u16 native[SCREEN_WIDTH * SCREEN_HEIGHT];
+    /* Place texels and CLUT at (0, 0), overlapping the VRAM display area.
+     * Because they live in an extra bank, 2x software geometry must stay
+     * eligible instead of treating them as VRAM self-feedback. */
+    BankMakeTexture(1);
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(
+                          1, 0, 0, BANK_COLS, BANK_ROWS, bank_texels));
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(1, 128, 200, 256, 1, bank_clut));
+    SoftwareRasterizer_Begin2x(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 2);
+    int w, h;
+    unsigned char* shown =
+        BankDrawCube(GetTPage(1, 0, 0, 0) | PSYZ_TPAGE_BANK(1),
+                     GetClut(128, 200), 0, &w, &h, native);
+    zassert_ptr_ne(NULL, shown);
+    unsigned char* hi =
+        SoftwareRasterizer_Alloc2x(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 2);
+    zexpect_ptr_ne(NULL, hi);
+    if (hi)
+        SoftwareRasterizer_ReleaseGeometryFrame(hi);
+    SoftwareRasterizer_FreeGeometry();
+    Psyz_GpuClearExtraTextureBank(1);
+    free(shown);
+#else
+    zskip("requires the SDL GPU/software build");
+#endif
+}
+
 #if defined(PSYZ_TEST_SDL_GPU) && defined(__APPLE__)
 static uint64_t TestProcessFootprintBytes(void) {
     task_vm_info_data_t info;

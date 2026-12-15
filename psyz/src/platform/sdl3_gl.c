@@ -100,7 +100,8 @@ static const char shader_prologue_es[] = {
     "#version 300 es\n"
     "precision highp float;\n"
     "precision highp int;\n"
-    "precision highp sampler2D;\n"};
+    "precision highp sampler2D;\n"
+    "precision highp sampler2DArray;\n"};
 
 static const char vertex_shader_body[] = {
     "layout(location = 0) in vec2 pos;\n"
@@ -124,6 +125,7 @@ static const char vertex_shader_body[] = {
     "out vec2 rawUV;\n"
     "flat out uint tpage;\n"
     "flat out uint clut;\n"
+    "flat out uint bank;\n"
     // Pre-computed pixel shader parameters
     "flat out uint textureMode;\n"  // 0=untextured, 1=16-bit, 2=indexed
     "flat out uint subPixelMask;\n" // Sub-pixel mask (8-bit:1, 4-bit:3)
@@ -151,9 +153,10 @@ static const char vertex_shader_body[] = {
     "    vertexColor = color;\n"
     "    if (polygon != 0u) vertexColor.rgb = polygonRGB / 255.0;\n"
     // select the right texture coords based on the tpage
-    "    clut = uint(tex.z);\n"
+    "    clut = uint(tex.z) & 0x7FFFu;\n"
     "    uint texWord = uint(tex.w);\n"
     "    tpage = texWord & 0x1FFu;\n"
+    "    bank = (texWord >> 9u) & 7u;\n"
     "    dither = (texWord & 0x4000u) != 0u ? 1u : 0u;\n"
     "    rawUV = polygon != 0u ? polygonUV - (nativeGrid ? 0.0 : 0.5) : "
     "tex.xy;\n"
@@ -193,6 +196,7 @@ static const char fragment_shader_body[] = {
     "out vec4 FragColor;\n"
     "flat in uint clut;\n"
     "flat in uint tpage;\n"
+    "flat in uint bank;\n"
     "flat in uint textureMode;\n"
     "flat in uint subPixelMask;\n"
     "flat in uint texelShift;\n"
@@ -202,6 +206,7 @@ static const char fragment_shader_body[] = {
     "flat in ivec2 pageBase;\n"
     "flat in uvec4 texWindow;\n"
     "uniform sampler2D texVram;\n"
+    "uniform sampler2DArray texExtra;\n"
     "flat in uvec3 rgbOrigin;\n"
     "flat in uvec3 rgbDx;\n"
     "flat in uvec3 rgbDy;\n"
@@ -252,23 +257,27 @@ static const char fragment_shader_body[] = {
     "    return c5 / 31.0;\n"
     "}\n"
     "\n"
+    "vec4 fetchVram(ivec2 pos) {\n"
+    "    if (bank != 0u)\n"
+    "        return texelFetch(texExtra, ivec3(pos, int(bank) - 1), 0);\n"
+    "    return texelFetch(texVram, pos, 0);\n"
+    "}\n"
+    "\n"
     "void main() {\n"
     "    vec4 texColor;\n"
     "    if (textureMode == 0u) {\n" // untextured
     "        texColor = vec4(1, 1, 1, 2);\n"
     "    } else if (textureMode == 1u) {\n" // 16-bit bitmap
-    "        texColor =\n"
-    "            texelFetch(texVram, pageBase + ivec2(resolveTexel()), 0);\n"
+    "        texColor = fetchVram(pageBase + ivec2(resolveTexel()));\n"
     "    } else {\n" // indexed
     "        ivec2 texel = ivec2(resolveTexel());\n"
     "        uint subPixel = uint(texel.x) & subPixelMask;\n"
     "        ivec2 texelPos =\n"
     "            pageBase + ivec2(texel.x >> texelShift, texel.y);\n"
-    "        uint word16 = rgb5551ToU16(texelFetch(texVram, texelPos, 0));\n"
+    "        uint word16 = rgb5551ToU16(fetchVram(texelPos));\n"
     "        uint colorIdx = (word16 >> (subPixel * indexShift)) & indexMask;\n"
     "        ivec2 clutBase = ivec2((clut % 64u) * 16u, clut / 64u);\n"
-    "        texColor = texelFetch(texVram, clutBase + ivec2(colorIdx, 0), "
-    "0);\n"
+    "        texColor = fetchVram(clutBase + ivec2(colorIdx, 0));\n"
     "    }\n"
     // check for full transparency
     "    if (texColor == vec4(0, 0, 0, 0)) {\n"
@@ -355,6 +364,15 @@ static GLuint scratch_texture = 0;
 static GLuint scratch_fbo = 0;
 static GLuint scaled_vram_texture = 0;
 static GLuint scaled_vram_fbo = 0; // it's vram_fbo * internal_res
+enum { PSYZ_EXTRA_BANKS = 7 };
+static u16* extra_texture_pixels[PSYZ_EXTRA_BANKS + 1];
+static struct {
+    int first, last;
+} extra_texture_dirty[PSYZ_EXTRA_BANKS + 1];
+static GLuint extra_texture = 0;
+static bool extra_texture_allocated = false;
+static unsigned int VAO = (unsigned int)-1, VBO = (unsigned int)-1,
+                    EBO = (unsigned int)-1;
 static unsigned internal_res = 1;
 static unsigned set_internal_res = 1;
 static GLposi display_area = {0, 0};
@@ -367,6 +385,108 @@ static GLposi draw_area_end = {0x10000, 0x10000};
 static bool CreateScaledVramFbo(int n);
 
 static bool HasSeparateDrawTarget(void) { return scaled_vram_fbo != 0; }
+
+static void ExtraTextureReloadAll(void) {
+    for (int bank = 1; bank <= PSYZ_EXTRA_BANKS; ++bank) {
+        extra_texture_dirty[bank].first = 0;
+        extra_texture_dirty[bank].last =
+            extra_texture_pixels[bank] ? VRAM_H : 0;
+    }
+}
+
+static u16 ExtraTextureBits(u16 tpage) {
+    const u16 bits = tpage & PSYZ_TPAGE_BANK_MASK;
+    return extra_texture_pixels[bits >> 9] ? bits : 0;
+}
+
+static void ExtraTextureUpload(void) {
+    if (!extra_texture)
+        return;
+    bool any_dirty = false;
+    for (int bank = 1; bank <= PSYZ_EXTRA_BANKS; ++bank) {
+        if (extra_texture_pixels[bank] &&
+            extra_texture_dirty[bank].last > extra_texture_dirty[bank].first) {
+            any_dirty = true;
+            break;
+        }
+    }
+    if (!any_dirty)
+        return;
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, extra_texture);
+    if (!extra_texture_allocated) {
+        while (glGetError() != GL_NO_ERROR) {
+        }
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, VRAM_W, VRAM_H,
+                     PSYZ_EXTRA_BANKS, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            ERRORF("extra texture array allocation failed: 0x%X", err);
+            glActiveTexture(GL_TEXTURE0);
+            return;
+        }
+        extra_texture_allocated = true;
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    for (int bank = 1; bank <= PSYZ_EXTRA_BANKS; ++bank) {
+        const int first = extra_texture_dirty[bank].first;
+        const int rows = extra_texture_dirty[bank].last - first;
+        if (rows <= 0 || !extra_texture_pixels[bank])
+            continue;
+        const size_t pixels = (size_t)rows * VRAM_W;
+        u8* buf = GetVramConvertBuffer(pixels * 4);
+        if (!buf) {
+            glActiveTexture(GL_TEXTURE0);
+            return;
+        }
+        ConvertRgb5551ToRgba8888(
+            extra_texture_pixels[bank] + (size_t)first * VRAM_W, buf, pixels);
+        glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, first, bank - 1, VRAM_W,
+                        rows, 1, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+        extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+
+int Psyz_GpuGetExtraTextureBankCount(void) { return PSYZ_EXTRA_BANKS; }
+
+int Psyz_GpuLoadExtraTexture(
+    int bank, int x, int y, int w, int h, const unsigned short* pixels) {
+    if (bank < 1 || bank > PSYZ_EXTRA_BANKS || !pixels || x < 0 || y < 0 ||
+        w <= 0 || h <= 0 || x > VRAM_W - w || y > VRAM_H - h)
+        return -1;
+    Psyz_GpuFlushQueued();
+    if (!extra_texture_pixels[bank]) {
+        extra_texture_pixels[bank] = calloc(VRAM_W * VRAM_H, sizeof(u16));
+        if (!extra_texture_pixels[bank])
+            return -1;
+        extra_texture_dirty[bank].first = 0;
+        extra_texture_dirty[bank].last = VRAM_H;
+    }
+    for (int row = 0; row < h; ++row)
+        memcpy(extra_texture_pixels[bank] + (size_t)(y + row) * VRAM_W + x,
+               pixels + (size_t)row * w, (size_t)w * sizeof(u16));
+    if (extra_texture_dirty[bank].last <= extra_texture_dirty[bank].first) {
+        extra_texture_dirty[bank].first = y;
+        extra_texture_dirty[bank].last = y + h;
+    } else {
+        extra_texture_dirty[bank].first =
+            SDL_min(extra_texture_dirty[bank].first, y);
+        extra_texture_dirty[bank].last =
+            SDL_max(extra_texture_dirty[bank].last, y + h);
+    }
+    return 0;
+}
+
+int Psyz_GpuClearExtraTextureBank(int bank) {
+    if (bank < 1 || bank > PSYZ_EXTRA_BANKS)
+        return -1;
+    Psyz_GpuFlushQueued();
+    free(extra_texture_pixels[bank]);
+    extra_texture_pixels[bank] = NULL;
+    extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
+    return 0;
+}
 
 static GLuint Init_CompileShader(const char* source, GLenum kind) {
     const char* sources[2] = {
@@ -531,6 +651,7 @@ bool InitPlatform() {
     uniform_tex_vram = glGetUniformLocation(shader_program, "texVram");
     uniform_draw_offset = glGetUniformLocation(shader_program, "drawOffset");
     glUniform1i(glGetUniformLocation(shader_program, "background"), 1);
+    glUniform1i(glGetUniformLocation(shader_program, "texExtra"), 2);
     uniform_background_origin =
         glGetUniformLocation(shader_program, "backgroundOrigin");
     uniform_native_grid = glGetUniformLocation(shader_program, "nativeGrid");
@@ -538,6 +659,22 @@ bool InitPlatform() {
 
     glUniform1i(uniform_tex_vram, 0);
     glUniform2f(uniform_draw_offset, 0, 0);
+    glGenTextures(1, &extra_texture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, extra_texture);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    {
+        const u8 zero[4] = {0, 0, 0, 0};
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 1, 1, 1, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, zero);
+    }
+    extra_texture_allocated = false;
+    ExtraTextureReloadAll();
+
     glGenTextures(1, &vram_texture);
 
     glActiveTexture(GL_TEXTURE0);
@@ -846,6 +983,24 @@ void ResetPlatform(void) {
         glDeleteFramebuffers(1, &scaled_vram_fbo);
         scaled_vram_fbo = 0;
     }
+    if (extra_texture) {
+        glDeleteTextures(1, &extra_texture);
+        extra_texture = 0;
+    }
+    extra_texture_allocated = false;
+    ExtraTextureReloadAll();
+    if (VAO != (unsigned int)-1) {
+        glDeleteVertexArrays(1, &VAO);
+        VAO = (unsigned int)-1;
+    }
+    if (VBO != (unsigned int)-1) {
+        glDeleteBuffers(1, &VBO);
+        VBO = (unsigned int)-1;
+    }
+    if (EBO != (unsigned int)-1) {
+        glDeleteBuffers(1, &EBO);
+        EBO = (unsigned int)-1;
+    }
     internal_res = 1;
     free(vram_convert_buf);
     vram_convert_buf = NULL;
@@ -1120,8 +1275,6 @@ void Draw_SetDisplayMode(DisplayMode* mode) {
 
 int Draw_ExequeSync() { return 0; }
 
-static unsigned int VAO = -1, VBO = -1, EBO = -1;
-
 static void Draw_InitBuffer() {
     glGenVertexArrays(1, &VAO);
     glBindVertexArray(VAO);
@@ -1231,6 +1384,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
             if (!isTextured) {
                 clut = -1;
                 tpage = cur_tpage | TPAGE_NOTEXTURE;
+            } else {
+                tpage = (u16)((tpage & 0x1FF) | ExtraTextureBits(tpage));
             }
             if (CanPolyDither(isGouraud, isTextured, isShadeTex)) {
                 tpage |= TPAGE_DITHER;
@@ -1718,12 +1873,18 @@ void Draw_FlushBuffer(void) {
     if (n_vertices == 0) {
         return;
     }
-    if (VBO == -1) {
+    if (VBO == (unsigned int)-1) {
         Draw_InitBuffer();
     }
 
     glUseProgram(shader_program);
     glUniform1i(uniform_full_color, dither_mode == PSYZ_DITHER_OFF);
+    ExtraTextureUpload();
+    if (extra_texture) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, extra_texture);
+        glActiveTexture(GL_TEXTURE0);
+    }
     glBindVertexArray(VAO);
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
     glBufferSubData(

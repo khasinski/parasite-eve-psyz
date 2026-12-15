@@ -26,6 +26,11 @@ typedef struct {
 } DrawBackend;
 
 extern const DrawBackend software_rasterizer;
+
+/* Pixels of each extra texture bank (Psyz_GpuLoadExtraTexture), or NULL when
+ * nothing is loaded there. [0] stands for the VRAM and is always NULL. */
+#define PSYZ_EXTRA_BANKS 7
+extern u16* psyz_extra_texture[PSYZ_EXTRA_BANKS + 1];
 void SoftwareRasterizer_Reset(void);
 const u16* SoftwareRasterizer_GetVram(void);
 void SoftwareRasterizer_InvalidateMaterial(void);

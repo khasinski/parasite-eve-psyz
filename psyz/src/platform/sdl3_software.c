@@ -234,27 +234,31 @@ static bool WritePixel(int x, int y, u16 src, bool semi, int abr) {
     return WritePixelSource(x, y, src, semi, abr, NULL);
 }
 
+u16* psyz_extra_texture[PSYZ_EXTRA_BANKS + 1];
+
 static u16 SampleTexture(int u, int v, u16 tpage, u16 clut) {
+    const u16* bank = psyz_extra_texture[(tpage & PSYZ_TPAGE_BANK_MASK) >> 9];
+    const u16* source = bank ? bank : vram;
     u = ((u & twin_and_x) | twin_or_x) & 0xff;
     v = ((v & twin_and_y) | twin_or_y) & 0xff;
     int tx = (tpage & 0xf) * 64;
     int ty = ((tpage >> 4) & 1) * 256 + v;
     int depth = (tpage >> 7) & 3;
     if (depth == 0) {
-        u16 packed = vram[ty * VRAM_W + ((tx + u / 4) & 1023)];
+        u16 packed = source[ty * VRAM_W + ((tx + u / 4) & 1023)];
         int index = (packed >> ((u & 3) * 4)) & 15;
         int cx = ((clut & 0x3f) * 16 + index) & 1023;
         int cy = (clut >> 6) & 511;
-        return vram[cy * VRAM_W + cx];
+        return source[cy * VRAM_W + cx];
     }
     if (depth == 1) {
-        u16 packed = vram[ty * VRAM_W + ((tx + u / 2) & 1023)];
+        u16 packed = source[ty * VRAM_W + ((tx + u / 2) & 1023)];
         int index = (packed >> ((u & 1) * 8)) & 255;
         int cx = ((clut & 0x3f) * 16 + index) & 1023;
         int cy = (clut >> 6) & 511;
-        return vram[cy * VRAM_W + cx];
+        return source[cy * VRAM_W + cx];
     }
-    return vram[ty * VRAM_W + ((tx + u) & 1023)];
+    return source[ty * VRAM_W + ((tx + u) & 1023)];
 }
 
 static const int dither[4][4] = {
@@ -348,14 +352,16 @@ static u16 Pe2NativePolygonSample(
  */
 static bool Pe2TextureDisjoint(
     SwVertex a, SwVertex b, SwVertex c, u16 tpage, u16 clut) {
+    int depth = (tpage >> 7) & 3;
+    if (depth == 3)
+        return false;
+    if (psyz_extra_texture[(tpage & PSYZ_TPAGE_BANK_MASK) >> 9])
+        return true;
     int x0 = CLAMP(Min3(a.x, b.x, c.x), 0, 1023);
     int x1 = CLAMP(Max3(a.x, b.x, c.x), 0, 1023);
     int y0 = CLAMP(Min3(a.y, b.y, c.y), 0, 511);
     int y1 = CLAMP(Max3(a.y, b.y, c.y), 0, 511);
     int ty = ((tpage >> 4) & 1) * 256, tx = (tpage & 15) * 64;
-    int depth = (tpage >> 7) & 3;
-    if (depth == 3)
-        return false;
     /* Include all possible packed words, then the entire wrapped CLUT. */
     if (!(y1 < ty || y0 > ty + 255)) {
         int words = 256 >> (2 - depth);

@@ -1863,6 +1863,8 @@ static SDL_GPUGraphicsPipeline* CreateClearPipeline(
     return pipe;
 }
 
+static void ExtraTextureReloadAll(void);
+
 static bool CreateGpuResources(void) {
     const SDL_GPUTextureCreateInfo render_info = {
         .type = SDL_GPU_TEXTURETYPE_2D,
@@ -1877,7 +1879,10 @@ static bool CreateGpuResources(void) {
     vram_render = SDL_CreateGPUTexture(device, &render_info);
     SDL_GPUTextureCreateInfo sample_info = render_info;
     sample_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    sample_info.height = VRAM_H * (1 + PSYZ_EXTRA_BANKS);
     vram_sample = SDL_CreateGPUTexture(device, &sample_info);
+    ExtraTextureReloadAll();
+    sample_info.height = VRAM_H;
     blend_sample = SDL_CreateGPUTexture(device, &sample_info);
     if (!vram_render || !vram_sample || !blend_sample) {
         ERRORF("SDL_CreateGPUTexture: %s", SDL_GetError());
@@ -2298,6 +2303,95 @@ static void MarkVramDirty(SDL_Rect r) {
     vram_dirty = (SDL_Rect){ux0, uy0, ux1 - ux0, uy1 - uy0};
 }
 static void ResetVramDirty(void) { vram_dirty = (SDL_Rect){0, 0, 0, 0}; }
+
+/* Extra texture banks live in vram_sample below the VRAM. Their pixels are kept
+ * in memory too, for the software renderer and to fill a new texture after a
+ * reset. [first, last) is the range of rows the GPU doesn't have yet. */
+static struct {
+    int first, last;
+} extra_texture_dirty[PSYZ_EXTRA_BANKS + 1];
+
+static void ExtraTextureReloadAll(void) {
+    for (int bank = 1; bank <= PSYZ_EXTRA_BANKS; ++bank) {
+        extra_texture_dirty[bank].first = 0;
+        extra_texture_dirty[bank].last = psyz_extra_texture[bank] ? VRAM_H : 0;
+    }
+}
+
+/* The bank bits of a tpage, or 0 when nothing is loaded there. */
+static u16 ExtraTextureBits(u16 tpage) {
+    const u16 bits = tpage & PSYZ_TPAGE_BANK_MASK;
+    return psyz_extra_texture[bits >> 9] ? bits : 0;
+}
+
+static void ExtraTextureUpload(SDL_GPUCopyPass* copy) {
+    for (int bank = 1; bank <= PSYZ_EXTRA_BANKS; ++bank) {
+        const int first = extra_texture_dirty[bank].first;
+        const int rows = extra_texture_dirty[bank].last - first;
+        if (rows <= 0 || !psyz_extra_texture[bank])
+            continue;
+        u8* map = SDL_MapGPUTransferBuffer(device, tex_upload_transfer, true);
+        if (!map) {
+            ERRORF("SDL_MapGPUTransferBuffer: %s", SDL_GetError());
+            return;
+        }
+        ConvertRgb5551ToRgba8888(psyz_extra_texture[bank] + first * VRAM_W, map,
+                                 (size_t)rows * VRAM_W);
+        SDL_UnmapGPUTransferBuffer(device, tex_upload_transfer);
+        const SDL_GPUTextureTransferInfo src = {
+            .transfer_buffer = tex_upload_transfer,
+            .pixels_per_row = VRAM_W,
+            .rows_per_layer = (Uint32)rows};
+        const SDL_GPUTextureRegion dst = {
+            .texture = vram_sample,
+            .y = (Uint32)(bank * VRAM_H + first),
+            .w = VRAM_W,
+            .h = (Uint32)rows,
+            .d = 1};
+        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
+    }
+}
+
+int Psyz_GpuGetExtraTextureBankCount(void) { return PSYZ_EXTRA_BANKS; }
+
+int Psyz_GpuLoadExtraTexture(
+    int bank, int x, int y, int w, int h, const unsigned short* pixels) {
+    if (bank < 1 || bank > PSYZ_EXTRA_BANKS || !pixels || x < 0 || y < 0 ||
+        w <= 0 || h <= 0 || x > VRAM_W - w || y > VRAM_H - h)
+        return -1;
+    Psyz_GpuFlushQueued(); // queued primitives keep what they were drawn with
+    if (!psyz_extra_texture[bank]) {
+        psyz_extra_texture[bank] = calloc(VRAM_W * VRAM_H, sizeof(u16));
+        if (!psyz_extra_texture[bank])
+            return -1;
+        extra_texture_dirty[bank].first = 0;
+        extra_texture_dirty[bank].last = VRAM_H;
+    }
+    for (int row = 0; row < h; ++row)
+        memcpy(psyz_extra_texture[bank] + (y + row) * VRAM_W + x,
+               pixels + (size_t)row * w, (size_t)w * sizeof(u16));
+    if (extra_texture_dirty[bank].last <= extra_texture_dirty[bank].first) {
+        extra_texture_dirty[bank].first = y;
+        extra_texture_dirty[bank].last = y + h;
+    } else {
+        extra_texture_dirty[bank].first =
+            SDL_min(extra_texture_dirty[bank].first, y);
+        extra_texture_dirty[bank].last =
+            SDL_max(extra_texture_dirty[bank].last, y + h);
+    }
+    return 0;
+}
+
+int Psyz_GpuClearExtraTextureBank(int bank) {
+    if (bank < 1 || bank > PSYZ_EXTRA_BANKS)
+        return -1;
+    Psyz_GpuFlushQueued();
+    free(psyz_extra_texture[bank]);
+    psyz_extra_texture[bank] = NULL;
+    extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
+    return 0;
+}
 
 // mirror a native VRAM region into the scaled render target
 static void SyncNativeVramToScaled(int x, int y, int w, int h) {
@@ -4886,6 +4980,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                 }
             }
 #endif
+            tpage =
+                (tpage & (u16)~PSYZ_TPAGE_BANK_MASK) | ExtraTextureBits(tpage);
             /* A polygon cut from a 16x16 sprite: each corner samples the HD
              * cell where its texel sits in the tile (texels past 255 wrap, as
              * the u8 UVs do). */
@@ -4907,6 +5003,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     vertex_cur[i].hd_uv[2] = 1.0f;
                 }
             } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
+                       !(tpage & PSYZ_TPAGE_BANK_MASK) &&
                        (tpage & 31u) == page_hd.tpage &&
                        (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
                        (unsigned)(clut >> 6) <= page_hd.clut_y1) {
@@ -4937,7 +5034,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     vertex_cur[i].hd_uv[2] = 1.0f;
                 }
             }
-            if (isTextured)
+            if (isTextured && !(tpage & PSYZ_TPAGE_BANK_MASK))
                 DuckApply(vertex_cur, (unsigned)nVertices, tpage, clut);
             if (dialogue_glyph >= 0 && font_context == 1 && nVertices == 4 &&
                 tpage == 5 && clut == 0x089c) {
@@ -5822,6 +5919,8 @@ void Draw_FlushBuffer(void) {
             (Uint32)vram_dirty.h, 1, false);
         ResetVramDirty();
     }
+    if (batch_has_texture)
+        ExtraTextureUpload(copy);
     SDL_EndGPUCopyPass(copy);
 
     /* Widescreen squeezes X around the display buffer's centre. A clip

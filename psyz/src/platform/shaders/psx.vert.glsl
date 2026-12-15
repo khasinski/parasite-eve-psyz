@@ -94,8 +94,11 @@ void main() {
             (usePgxp || midpoint) ? (color.rgb + (0.5 / 255.0)) : (polygonRGB / 255.0);
     }
     // select the right texture coords based on the tpage
-    clut = tex.z;
     uint texWord = tex.w;
+    // An extra texture bank sits below the VRAM in the sampled texture: 512
+    // rows each, for texels (pageBase) and palettes (64 CLUTs per row) alike.
+    uint bank = (texWord >> 9u) & 7u;
+    clut = (tex.z & 0x7FFFu) + bank * 32768u;
     tpage = texWord & 0x1FFu;
     dither = (texWord & 0x4000u) != 0u ? 1u : 0u;
     vec2 polyUV = hiRes ? (polygonUV - vec2(0.5)) : polygonUV;
@@ -144,6 +147,6 @@ void main() {
             indexMask = 0xFu;
         }
     }
-    pageBase = ivec2(int((tpage % 32u) % 16u) * 64, int((tpage % 32u) / 16u) * 256);
+    pageBase = ivec2(int((tpage % 32u) % 16u) * 64, int((tpage % 32u) / 16u) * 256 + int(bank) * 512);
     texWindow = twin;
 }
