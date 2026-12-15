@@ -9,6 +9,9 @@
 #if defined(__psyz) && !defined(__PSP__)
 #include <SDL3/SDL.h>
 #endif
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 #include "ztest.h"
 
@@ -5253,4 +5256,98 @@ ZTEST(gpu, ps1_polygon_attribute_gradients) {
         zexpect_u32_eq(144, test);
     }
     zassert_s32_eq(0, Psyz_VideoSetInternalResolution(1));
+}
+
+#if defined(PSYZ_TEST_SDL_GPU) && defined(__APPLE__)
+static uint64_t TestProcessFootprintBytes(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) ==
+        KERN_SUCCESS) {
+        return (uint64_t)info.phys_footprint;
+    }
+    return 0;
+}
+#endif
+
+ZTEST(gpu, headless_gpu_frame_fences_release_buffers) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* headless = getenv("PSYZ_HEADLESS");
+    if (!headless || strcmp(headless, "gpu") != 0)
+        zskip("requires headless GPU mode (PSYZ_HEADLESS=gpu)");
+    /* Headless GPU frames use fence pacing (swapchain_ok == false). Submitting
+     * repeated high-res frames and synchronous readbacks must recycle GPU
+     * buffers rather than pinning completed command buffers on Metal. */
+    RECT screen = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+    RECT tex_rect = {512, 0, 64, 64};
+    static u16 tex_pixels[64 * 64];
+    for (int i = 0; i < 64 * 64; ++i)
+        tex_pixels[i] = (u16)(0x8001 | ((i & 31) << 5));
+    zassert_s32_eq(0, Psyz_VideoSetInternalResolution(4));
+    LoadImage(&tex_rect, (u_long*)tex_pixels);
+    DrawSync(0);
+    const u16 tpage = GetTPage(2, 0, 512, 0);
+    /* Warm up steady-state targets and buffer pools. */
+    for (int frame = 0; frame < 6; ++frame) {
+        ClearImage(&screen, 16, 24, 48);
+        for (int q = 0; q < 4; ++q) {
+            POLY_FT4 p;
+            setPolyFT4(&p);
+            setSemiTrans(&p, 1);
+            setRGB0(&p, 128, 128, 128);
+            setXYWH(&p, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+            setUVWH(&p, 0, 0, 63, 63);
+            p.tpage = tpage;
+            DrawPrim(&p);
+        }
+        DrawSync(0);
+        VSync(0);
+    }
+#ifdef __APPLE__
+    const uint64_t baseline = TestProcessFootprintBytes();
+    const uint64_t max_growth = 64ULL * 1024ULL * 1024ULL;
+    const uint64_t abort_growth = 256ULL * 1024ULL * 1024ULL;
+    uint64_t peak_growth = 0;
+#endif
+    for (int frame = 0; frame < 160; ++frame) {
+        ClearImage(&screen, 16, 24, 48);
+        for (int q = 0; q < 4; ++q) {
+            POLY_FT4 p;
+            setPolyFT4(&p);
+            setSemiTrans(&p, 1);
+            setRGB0(&p, 128, 128, 128);
+            setXYWH(&p, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+            setUVWH(&p, 0, 0, 63, 63);
+            p.tpage = tpage;
+            DrawPrim(&p);
+        }
+        DrawSync(0);
+        VSync(0);
+        if ((frame % 20) == 19) {
+            int w = 0, h = 0;
+            unsigned char* rgb = Psyz_VideoAllocRenderedFrame(&w, &h);
+            zassert_ptr_ne(NULL, rgb);
+            free(rgb);
+        }
+#ifdef __APPLE__
+        uint64_t now = TestProcessFootprintBytes();
+        if (now > baseline) {
+            uint64_t growth = now - baseline;
+            if (growth > peak_growth)
+                peak_growth = growth;
+            if (growth > abort_growth)
+                break;
+        }
+#endif
+    }
+    zassert_s32_eq(0, Psyz_VideoSetInternalResolution(1));
+#ifdef __APPLE__
+    printf("headless_gpu 4x footprint baseline=%.1f MiB peak_growth=%.1f MiB\n",
+           (double)baseline / (1024.0 * 1024.0),
+           (double)peak_growth / (1024.0 * 1024.0));
+    zexpect_s32_eq(1, peak_growth < max_growth);
+#endif
+#else
+    zskip("requires the SDL GPU renderer");
+#endif
 }
