@@ -224,3 +224,21 @@ int Psyz_GpuRegisterCommandHandler(
 
 int Psyz_GpuSetHorizontalGrid(
     unsigned int source_width, unsigned int target_width) {}
+
+int Psyz_GpuGetExtraTextureBankCount(void) { return 0; }
+
+int Psyz_GpuLoadExtraTexture(
+    int bank, int x, int y, int w, int h, const unsigned short* pixels) {
+    (void)bank;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)pixels;
+    return -1;
+}
+
+int Psyz_GpuClearExtraTextureBank(int bank) {
+    (void)bank;
+    return -1;
+}

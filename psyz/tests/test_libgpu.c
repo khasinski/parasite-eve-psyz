@@ -5482,7 +5482,9 @@ ZTEST(gpu, extra_texture_bank_rejects_bad_areas) {
 }
 
 ZTEST(gpu, extra_texture_bank_survives_graphics_restart) {
-#ifdef PSYZ_TEST_SDL_GPU
+#if defined(__psyz) && !defined(__PSP__)
+    if (!Psyz_GpuGetExtraTextureBankCount())
+        zskip("renderer has no extra texture banks");
     extern void ResetPlatform(void);
     static u16 native[2][SCREEN_WIDTH * SCREEN_HEIGHT];
     const u16 page = GetTPage(1, 0, BANK_X, 0) | PSYZ_TPAGE_BANK(2);
@@ -5662,7 +5664,7 @@ ZTEST(gpu, extra_texture_bank_clut_high_bit_and_lower_page) {
 }
 
 ZTEST(gpu, extra_texture_bank_disjoint_in_software_2x) {
-#ifdef PSYZ_TEST_SDL_GPU
+#if defined(PSYZ_TEST_SDL_GPU) && !defined(__EMSCRIPTEN__)
     const char* headless = getenv("PSYZ_HEADLESS");
     if (!headless || strcmp(headless, "1") != 0)
         zskip("requires software rasterizer (PSYZ_HEADLESS=1)");
