@@ -1040,6 +1040,22 @@ void Psyz_GpuCopyInterpolationPacket(const void* from, const void* to) {
     (void)to;
 }
 
+int Psyz_GpuGetExtraTextureBankCount(void) { return 0; }
+int Psyz_GpuLoadExtraTexture(
+    int bank, int x, int y, int w, int h, const unsigned short* pixels) {
+    (void)bank;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)pixels;
+    return -1;
+}
+int Psyz_GpuClearExtraTextureBank(int bank) {
+    (void)bank;
+    return -1;
+}
+
 void Psyz_VideoSetDrawArea(PsyzRect rect) {
     draw_area_rect = rect;
     UpdateOutputMapping();
@@ -1778,6 +1794,7 @@ __attribute__((noinline)) static int ApplyTextureReal(
 }
 
 static inline int ApplyTexture(u16 tpage, u16 clut, int variant) {
+    tpage &= 0x1FF;
     if (tex_memo_valid && tpage == tex_memo_tpage && clut == tex_memo_clut &&
         variant == tex_memo_variant) {
         return tex_memo_bpp;

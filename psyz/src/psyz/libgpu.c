@@ -152,6 +152,7 @@ static void GPU_write_image() { NOT_IMPLEMENTED; }
 static void GPU_read_image() { NOT_IMPLEMENTED; }
 
 static int queue_len = 0;
+static int gpu_dispatching = 0;
 static u_long queue_buf[0x100000]; /* PC-side skins send ~700k words a frame
                                       (was 0x4000) */
 
@@ -189,6 +190,7 @@ int Psyz_GpuSetHorizontalGrid(
 static void DispatchPackets(u_long* buf, int len) {
     RECT rect;
     unsigned int x, y;
+    gpu_dispatching++;
     for (int i = 0; i < len; i++) {
         u_long op = buf[i];
         int code = (int)(buf[i] >> 24) & 0xFF;
@@ -275,6 +277,15 @@ static void DispatchPackets(u_long* buf, int len) {
             }
             WARNF("unsupported command %02X", code);
         }
+    }
+    gpu_dispatching--;
+}
+
+void Psyz_GpuFlushQueued(void) {
+    if (gpu_dispatching || queue_len == 0) {
+        Draw_FlushBuffer();
+    } else {
+        Psyz_GpuExeque();
     }
 }
 
