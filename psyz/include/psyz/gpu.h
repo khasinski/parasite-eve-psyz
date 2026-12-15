@@ -142,6 +142,35 @@ int Psyz_GpuSetVramCopy(int enabled);
 const unsigned short* Psyz_GpuGetVramCopy(const unsigned char** known);
 
 /**
+ * @name Extra texture banks
+ *
+ * Texture memory outside the emulated VRAM, which the application can never
+ * draw to, read back or overwrite with LoadImage. Each bank is laid out like
+ * the VRAM: 1024x512 RGB5551 pixels, with the same texture pages and CLUTs. A
+ * textured polygon samples a bank, for its texels and its palette, when bits
+ * 9-11 of its tpage hold the bank number. The PS1 ignores those bits, and so
+ * does PsyZ until something is loaded in that bank. Sprites and tiles take
+ * their page from the draw mode and always sample the VRAM.
+ * @{
+ */
+#define PSYZ_TPAGE_BANK_MASK 0x0E00
+#define PSYZ_TPAGE_BANK(bank) (((bank) & 7) << 9)
+
+/** @return number of extra banks, numbered from 1; 0 when the renderer has
+ * none */
+int Psyz_GpuGetExtraTextureBankCount(void);
+
+/** Copy RGB5551 pixels, row by row, into a bank. They survive a graphics reset.
+ * @return 0 on success, negative for a bad bank or area, or out of memory */
+int Psyz_GpuLoadExtraTexture(
+    int bank, int x, int y, int w, int h, const unsigned short* pixels);
+
+/** Empty a bank and free its memory; its tpage bits are ignored again.
+ * @return 0 on success, negative for a bad bank */
+int Psyz_GpuClearExtraTextureBank(int bank);
+/** @} */
+
+/**
  * @brief Write a GP0 word to the internal GPU queue
  *
  * GP0 (1F801810h) is the PS1 rendering port responsible for drawing primitives

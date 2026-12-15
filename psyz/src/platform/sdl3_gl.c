@@ -47,6 +47,21 @@ int Psyz_GpuSetPageHd(
     return 0;
 }
 int Psyz_GpuGetSpriteAtlasesEnabled(void) { return 0; }
+int Psyz_GpuGetExtraTextureBankCount(void) { return 0; }
+int Psyz_GpuLoadExtraTexture(
+    int bank, int x, int y, int w, int h, const unsigned short* pixels) {
+    (void)bank;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)pixels;
+    return -1;
+}
+int Psyz_GpuClearExtraTextureBank(int bank) {
+    (void)bank;
+    return -1;
+}
 void Psyz_GpuSetSpriteAtlasesEnabled(int enabled) { (void)enabled; }
 void Psyz_GpuResetSpriteAtlases(void) {}
 int Psyz_VideoSetMovieFrame(int y, const char* path) {
