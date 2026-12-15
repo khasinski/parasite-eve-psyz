@@ -2334,11 +2334,12 @@ static void ExtraTextureUpload(SDL_GPUCopyPass* copy) {
             .transfer_buffer = tex_upload_transfer,
             .pixels_per_row = VRAM_W,
             .rows_per_layer = (Uint32)rows};
-        const SDL_GPUTextureRegion dst = {.texture = vram_sample,
-                                          .y = (Uint32)(bank * VRAM_H + first),
-                                          .w = VRAM_W,
-                                          .h = (Uint32)rows,
-                                          .d = 1};
+        const SDL_GPUTextureRegion dst = {
+            .texture = vram_sample,
+            .y = (Uint32)(bank * VRAM_H + first),
+            .w = VRAM_W,
+            .h = (Uint32)rows,
+            .d = 1};
         SDL_UploadToGPUTexture(copy, &src, &dst, false);
         extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
     }

@@ -5283,8 +5283,9 @@ static void BankMakeTexture(int mode) {
             }
             value = mode == 0 ? value & 15 : value * 5 & 255;
             int low = (u & ((1 << shift) - 1)) * bits;
-            bank_texels[at] = (u16)((bank_texels[at] & ~(((1 << bits) - 1) << low)) |
-                                    value << low);
+            bank_texels[at] =
+                (u16)((bank_texels[at] & ~(((1 << bits) - 1) << low)) |
+                      value << low);
         }
     }
 }
@@ -5397,14 +5398,12 @@ ZTEST(gpu, extra_texture_bank_draws_model_like_vram) {
                     BankDrawCube(page, clut, semi, &w, &h, native[0]);
                 zassert_ptr_ne(NULL, expected);
                 /* Nothing is loaded yet: the bits change nothing. */
-                unsigned char* ignored =
-                    BankDrawCube(page | PSYZ_TPAGE_BANK(3), clut, semi, &w2,
-                                 &h2, native[1]);
+                unsigned char* ignored = BankDrawCube(
+                    page | PSYZ_TPAGE_BANK(3), clut, semi, &w2, &h2, native[1]);
                 zassert_ptr_ne(NULL, ignored);
                 zassert_s32_eq(w, w2);
                 zassert_s32_eq(h, h2);
-                zassert_s32_eq(
-                    0, memcmp(expected, ignored, (size_t)w * h * 3));
+                zassert_s32_eq(0, memcmp(expected, ignored, (size_t)w * h * 3));
                 free(ignored);
                 BankFill(0, bank_junk, bank_junk);
                 for (int n = 1; n <= last; ++n)
@@ -5428,7 +5427,8 @@ ZTEST(gpu, extra_texture_bank_draws_model_like_vram) {
                         0, memcmp(native[0], native[1], sizeof(native[0])));
                     BankFill(banks[n], bank_junk, bank_junk);
                     ++compared;
-                    if (save && config == 2 && mode == 1 && n == 0 && semi < 2) {
+                    if (save && config == 2 && mode == 1 && n == 0 &&
+                        semi < 2) {
                         for (int k = 0; k < 2; ++k) {
                             char path[512];
                             snprintf(path, sizeof(path), "%s/cube-%d-%s.png",
@@ -5448,8 +5448,8 @@ ZTEST(gpu, extra_texture_bank_draws_model_like_vram) {
             }
         }
     }
-    printf("Extra texture banks: %u pictures identical to the VRAM's\n",
-           compared);
+    printf(
+        "Extra texture banks: %u pictures identical to the VRAM's\n", compared);
     Psyz_VideoSetAntialiasing(0);
     Psyz_VideoSetModelFiltering(0);
     Psyz_VideoSetGeometryCorrection(0);
@@ -5619,9 +5619,9 @@ ZTEST(gpu, extra_texture_bank_clut_high_bit_and_lower_page) {
     BankFill(0, bank_junk, bank_junk);
     BankFill(1, bank_texels, bank_clut);
     BankFill(2, bank_junk, bank_junk);
-    unsigned char* bank_hi = BankDrawCube(
-        page | PSYZ_TPAGE_BANK(1), (u16)(clut | 0x8000u), 0, &w2, &h2,
-        native[1]);
+    unsigned char* bank_hi =
+        BankDrawCube(page | PSYZ_TPAGE_BANK(1), (u16)(clut | 0x8000u), 0, &w2,
+                     &h2, native[1]);
     zassert_ptr_ne(NULL, bank_hi);
     zassert_s32_eq(w, w2);
     zassert_s32_eq(h, h2);
@@ -5647,7 +5647,8 @@ ZTEST(gpu, extra_texture_bank_clut_high_bit_and_lower_page) {
     DrawSync(0);
     zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(
                           1, BANK_X, 256, BANK_COLS, BANK_ROWS, bank_texels));
-    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(1, BANK_X, 100, 256, 1, bank_clut));
+    zassert_s32_eq(
+        0, Psyz_GpuLoadExtraTexture(1, BANK_X, 100, 256, 1, bank_clut));
     unsigned char* actual = BankDrawCube(
         lower_page | PSYZ_TPAGE_BANK(1), lower_clut, 0, &w2, &h2, native[1]);
     zassert_ptr_ne(NULL, actual);
@@ -5682,9 +5683,9 @@ ZTEST(gpu, extra_texture_bank_disjoint_in_software_2x) {
     zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(1, 128, 200, 256, 1, bank_clut));
     SoftwareRasterizer_Begin2x(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 2);
     int w, h;
-    unsigned char* shown = BankDrawCube(
-        GetTPage(1, 0, 0, 0) | PSYZ_TPAGE_BANK(1), GetClut(128, 200), 0, &w, &h,
-        native);
+    unsigned char* shown =
+        BankDrawCube(GetTPage(1, 0, 0, 0) | PSYZ_TPAGE_BANK(1),
+                     GetClut(128, 200), 0, &w, &h, native);
     zassert_ptr_ne(NULL, shown);
     unsigned char* hi =
         SoftwareRasterizer_Alloc2x(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 2);
