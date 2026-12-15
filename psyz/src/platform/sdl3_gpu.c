@@ -2351,7 +2351,7 @@ int Psyz_GpuLoadExtraTexture(
     if (bank < 1 || bank > PSYZ_EXTRA_BANKS || !pixels || x < 0 || y < 0 ||
         w <= 0 || h <= 0 || x > VRAM_W - w || y > VRAM_H - h)
         return -1;
-    Draw_FlushBuffer(); // queued primitives keep what they were drawn with
+    Psyz_GpuFlushQueued(); // queued primitives keep what they were drawn with
     if (!psyz_extra_texture[bank]) {
         psyz_extra_texture[bank] = calloc(VRAM_W * VRAM_H, sizeof(u16));
         if (!psyz_extra_texture[bank])
@@ -2377,7 +2377,7 @@ int Psyz_GpuLoadExtraTexture(
 int Psyz_GpuClearExtraTextureBank(int bank) {
     if (bank < 1 || bank > PSYZ_EXTRA_BANKS)
         return -1;
-    Draw_FlushBuffer();
+    Psyz_GpuFlushQueued();
     free(psyz_extra_texture[bank]);
     psyz_extra_texture[bank] = NULL;
     extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
@@ -4971,6 +4971,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                 }
             }
 #endif
+            tpage =
+                (tpage & (u16)~PSYZ_TPAGE_BANK_MASK) | ExtraTextureBits(tpage);
             /* A polygon cut from a 16x16 sprite: each corner samples the HD
              * cell where its texel sits in the tile (texels past 255 wrap, as
              * the u8 UVs do). */
@@ -4992,7 +4994,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     vertex_cur[i].hd_uv[2] = 1.0f;
                 }
             } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
-                       !ExtraTextureBits(tpage) &&
+                       !(tpage & PSYZ_TPAGE_BANK_MASK) &&
                        (tpage & 31u) == page_hd.tpage &&
                        (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
                        (unsigned)(clut >> 6) <= page_hd.clut_y1) {
@@ -5023,7 +5025,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     vertex_cur[i].hd_uv[2] = 1.0f;
                 }
             }
-            if (isTextured)
+            if (isTextured && !(tpage & PSYZ_TPAGE_BANK_MASK))
                 DuckApply(vertex_cur, (unsigned)nVertices, tpage, clut);
             if (dialogue_glyph >= 0 && font_context == 1 && nVertices == 4 &&
                 tpage == 5 && clut == 0x089c) {
@@ -5061,8 +5063,6 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                 SetPolygonAttributes(vertex_cur + 3);
             }
             SetPolygonAttributes(vertex_cur);
-            tpage =
-                (tpage & (u16)~PSYZ_TPAGE_BANK_MASK) | ExtraTextureBits(tpage);
             for (int i = 0; i < nVertices; ++i) {
                 SET_TC(&vertex_cur[i], tpage | TPAGE_POLYGON, clut);
             }

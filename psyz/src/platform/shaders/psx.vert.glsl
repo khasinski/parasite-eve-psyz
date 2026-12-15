@@ -98,7 +98,7 @@ void main() {
     // An extra texture bank sits below the VRAM in the sampled texture: 512
     // rows each, for texels (pageBase) and palettes (64 CLUTs per row) alike.
     uint bank = (texWord >> 9u) & 7u;
-    clut = tex.z + bank * 32768u;
+    clut = (tex.z & 0x7FFFu) + bank * 32768u;
     tpage = texWord & 0x1FFu;
     dither = (texWord & 0x4000u) != 0u ? 1u : 0u;
     vec2 polyUV = hiRes ? (polygonUV - vec2(0.5)) : polygonUV;

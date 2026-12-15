@@ -76,4 +76,8 @@ void Psyz_GteCopyQueuedPgxpSxy(
 int Psyz_PgxpLookupVertex(const void* packet_sxy_addr, unsigned int sxy,
                           float* x, float* y, float* w);
 
+// Drain queued GP0 packets (or flush the active draw buffer when already
+// inside packet dispatch) so extra-bank edits keep primitive ordering.
+void Psyz_GpuFlushQueued(void);
+
 #endif

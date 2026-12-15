@@ -352,14 +352,16 @@ static u16 Pe2NativePolygonSample(
  */
 static bool Pe2TextureDisjoint(
     SwVertex a, SwVertex b, SwVertex c, u16 tpage, u16 clut) {
+    int depth = (tpage >> 7) & 3;
+    if (depth == 3)
+        return false;
+    if (psyz_extra_texture[(tpage & PSYZ_TPAGE_BANK_MASK) >> 9])
+        return true;
     int x0 = CLAMP(Min3(a.x, b.x, c.x), 0, 1023);
     int x1 = CLAMP(Max3(a.x, b.x, c.x), 0, 1023);
     int y0 = CLAMP(Min3(a.y, b.y, c.y), 0, 511);
     int y1 = CLAMP(Max3(a.y, b.y, c.y), 0, 511);
     int ty = ((tpage >> 4) & 1) * 256, tx = (tpage & 15) * 64;
-    int depth = (tpage >> 7) & 3;
-    if (depth == 3)
-        return false;
     /* Include all possible packed words, then the entire wrapped CLUT. */
     if (!(y1 < ty || y0 > ty + 255)) {
         int words = 256 >> (2 - depth);
