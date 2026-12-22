@@ -2047,6 +2047,111 @@ ZTEST(gpu, hd_room_layers_keep_shared_cutout_edges_opaque) {
 #endif
 }
 
+/* The widescreen squeeze gives a game pixel a fractional number of output
+ * pixels at most scales. The PS1 texel comes from an output pixel's left edge
+ * and the material from its centre, so near a texel boundary the two can be
+ * neighbours. Every pixel must still find its own texel's reference and stay on
+ * its own layer's material: otherwise columns of the original (or of another
+ * layer's unpainted hole) cut through the room as thin dark lines that shimmer
+ * while the camera moves (issue #348). */
+ZTEST(gpu, hd_room_layers_have_no_hairlines_on_a_widescreen_grid) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires the SDL GPU renderer");
+    enum { FIELD_X = 152, FIELD_Y = 104 };
+    const u8 material[3] = {240, 220, 200};
+    const uint64_t key = UINT64_C(0x3480348034803480);
+    u16 pixels[16 * 32] = {0};
+    u8* atlas = malloc(68 * 136 * 4);
+    zassert_ptr_ne(NULL, atlas);
+    for (int layer = 0; layer < 2; ++layer) {
+        for (int y = 0; y < 136; ++y)
+            for (int x = 0; x < 68; ++x) {
+                u8* p = atlas + (y * 68 + x) * 4;
+                const int tx = SDL_clamp((x - 2) >> 2, 0, 15);
+                const int own = (tx % 4 == 1) == layer;
+                const int native = 2 + tx % 3 * 3;
+                for (int c = 0; c < 3; ++c)
+                    p[c] = !own      ? 0
+                           : y >= 68 ? (u8)(native * 255 / 31)
+                                     : material[c];
+                p[3] = 255;
+                if (y < 16 && own)
+                    pixels[y * 32 + layer * 16 + tx] =
+                        (u16)(native | (native << 5) | (native << 10));
+            }
+        zassert_s32_eq(1, Psyz_GpuLoadSpriteAtlasPixels(
+                              key + layer, atlas, 68, 136, 68 * 4));
+    }
+    free(atlas);
+    zassert_s32_eq(
+        0, Psyz_GpuRegisterCommandHandler(0xF7, TestSpriteAtlasCommand, NULL));
+    DISPENV disp;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDispMask(1);
+    DRAWENV draw;
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    RECT texture = {512, 0, 32, 16};
+    LoadImage(&texture, (u_long*)pixels);
+    Psyz_VideoSetWidescreen(1);
+    for (int scale = 2; scale <= 8; ++scale) {
+        Psyz_VideoSetInternalResolution(scale);
+        Psyz_VideoSetWidescreenPictureShifted(0, -112, 432, 0.0f, 0.0f, 0);
+        Psyz_VideoSetWidescreenField(1);
+        RECT clear = {0, 0, 320, 224};
+        ClearImage(&clear, 0, 0, 0);
+        DR_TPAGE page;
+        SetDrawTPage(&page, 0, 0, GetTPage(2, 0, 512, 0));
+        DrawPrim(&page);
+        for (int layer = 0; layer < 2; ++layer) {
+            struct {
+                u_long address, length;
+                u32 words[7];
+            } packet = {0};
+            packet.length = 7;
+            packet.words[0] = 0xF7000000;
+            packet.words[1] = (u32)(key + layer);
+            packet.words[2] = (u32)((key + layer) >> 32);
+            packet.words[3] = PSYZ_MERGED_PRIM_NOP;
+            packet.words[4] = 0x7c808080;
+            packet.words[5] = FIELD_X | (FIELD_Y << 16);
+            packet.words[6] = layer ? 16u : 0u;
+            termPrim(&packet);
+            DrawOTag((OT_TYPE*)&packet);
+        }
+        DrawSync(0);
+        int w, h;
+        u8* image = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, image);
+        /* The sprite sits at the picture's centre; stay a texel inside. */
+        const int half = 7 * h / 224;
+        unsigned dark = 0;
+        for (int y = h / 2 - half; y < h / 2 + half; ++y)
+            for (int x = w / 2 - half; x < w / 2 + half; ++x) {
+                const u8* p = image + ((size_t)y * w + x) * 3;
+                dark += p[0] < material[0] * 2 / 5;
+            }
+        free(image);
+        printf("widescreen %dx: %u dark pixels in the HD room\n", scale, dark);
+        zexpect_s32_eq(0, dark);
+    }
+    Psyz_VideoSetWidescreen(0);
+    Psyz_VideoSetWidescreenPicture(0, 0, 0);
+    Psyz_GpuResetSpriteAtlases();
+    Psyz_GpuRegisterCommandHandler(0xF7, NULL, NULL);
+    Psyz_GpuSelectSpriteAtlas(0, 0);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires the SDL GPU renderer");
+#endif
+}
+
 ZTEST(gpu, authored_hd_coverage_is_display_only_and_opt_in) {
 #ifdef PSYZ_TEST_SDL_GPU
     const char* backend = getenv("PSYZ_HEADLESS");

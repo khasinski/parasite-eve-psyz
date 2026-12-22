@@ -100,7 +100,7 @@ float attributeRoundingBias() {
         ? 1.0 / 8192.0 : 0.0;
 }
 
-uvec2 resolveTexel() {
+ivec2 resolvePosition() {
     // PS1 interpolates at integer pixel coordinates, the GPU at pixel centres.
     vec2 uv = polygon != 0u ? rawUV + attributeRoundingBias() :
         rawUV - 0.5 * (dFdx(rawUV) + dFdy(rawUV)) + 1.0 / 512.0;
@@ -114,8 +114,36 @@ uvec2 resolveTexel() {
     // A sprite reads only its own texels: a squeezed sprite's edge can cut
     // a pixel whose left side lies outside it.
     if (polygon == 0u) position = clamp(position, ivec2(uvBounds.xy), ivec2(uvBounds.zw));
-    uvec2 texel = uvec2(position) & uvec2(255u);
-    return (texel & texWindow.xy) | texWindow.zw;
+    return position;
+}
+
+// Where the room sprite texel at `position` starts in the atlas, four atlas
+// pixels to a texel. The PS1 texel comes from a pixel's left/top edge and the
+// material from its centre. Where a game pixel is not a whole number of output
+// pixels (the widescreen squeeze at most scales, interpolated camera steps), a
+// texel boundary can fall between the two. Reading the reference at the centre
+// then compared neighbouring texels, and that column fell back to the original.
+vec2 atlasTexel(ivec2 position) {
+    vec2 pixel = hdUV.xy * vec2(textureSize(texHD, 0));
+    return polygon != 0u ? floor(pixel)
+                         : floor(pixel + (vec2(position) - rawUV) * 4.0 + 0.5);
+}
+
+ivec2 referencePixel(vec2 texel) {
+    return ivec2(texel) + ivec2(polygon != 0u ? 0 : 1) +
+           ivec2(0, textureSize(texHD, 0).y / 2);
+}
+
+// The material under a pixel, kept inside the texel that owns its coverage:
+// the neighbour may be another layer's cutout, painted with unrelated art.
+vec2 materialUV(vec2 texel) {
+    vec2 size = vec2(textureSize(texHD, 0));
+    vec2 pixel = hdUV.xy * size;
+    // A centre on the boundary itself (6x widescreen) counts as outside.
+    bvec2 inside = bvec2(pixel.x > texel.x + 0.02 && pixel.x < texel.x + 3.98,
+                         pixel.y > texel.y + 0.02 && pixel.y < texel.y + 3.98);
+    if (polygon != 0u || all(inside)) return hdUV.xy;
+    return mix(clamp(pixel, texel + 0.5, texel + 3.5), pixel, inside) / size;
 }
 
 layout(location = 0) out vec4 FragColor;
@@ -186,8 +214,9 @@ void main() {
         FragColor=vec4(clamp(material.rgb*tint,0.0,1.0),passMode.x==1u?0.0:1.0);
         return;
     }
+    ivec2 texelPosition=resolvePosition();
     vec4 texColor=textureMode==0u ? vec4(1,1,1,2) :
-        fetchModelTexel(ivec2(resolveTexel()));
+        fetchModelTexel(texelPosition);
     if (textureMode!=0u && (passMode.w & 1u)!=0u && model!=0u && polygon!=0u) {
         // Model-only filtering. SPRT also carries field/background tiles: changing
         // their native sample breaks exact HD reference matching and reveals
@@ -220,7 +249,7 @@ void main() {
     if (passMode.y>1u && passMode.x==0u && hdUV.z>5.5 && hdUV.z<7.5 &&
         textureMode!=0u && (staticHdCoverage || texColor!=vec4(0)) && vertexColor.a>=0.75) {
         ivec2 size=textureSize(texHD,0);
-        ivec2 reference=ivec2(hdUV.xy*vec2(size))+ivec2(0,size.y/2);
+        ivec2 reference=referencePixel(atlasTexel(texelPosition));
         vec3 basis=texelFetch(texHD,reference,0).rgb;
         if (all(equal(floor(basis*31.0+0.5),floor(texColor.rgb*31.0+0.5)))) {
             if (staticHdCoverage && all(equal(floor(basis*31.0+0.5),vec3(0)))) {
@@ -238,7 +267,7 @@ void main() {
                     all(equal(original5,floor(nativeWitness.rgb*31.0+0.5)));
             }
             if (staticPaletteMatches) {
-                vec4 material=texture(texHD,hdUV.xy);
+                vec4 material=texture(texHD,staticHdCoverage ? hdUV.xy : materialUV(atlasTexel(texelPosition)));
                 if (material.a<=0.0) discard;
                 vec3 tint=min(floor(vertexColor.rgb*127.5+0.5),vec3(255.0))/128.0;
                 FragColor=vec4(clamp(material.rgb*tint,0.0,1.0)*material.a,material.a);
@@ -283,11 +312,10 @@ void main() {
     // palette changes. Unmatched reference colours fall back pixel by pixel.
     if (passMode.y>1u && ((hdUV.z>0.5 && hdUV.z<1.5) ||
                          (hdUV.z>5.5 && hdUV.z<7.5)) && textureMode!=0u && staticPaletteMatches) {
-        ivec2 size=textureSize(texHD,0);
-        ivec2 reference=ivec2(hdUV.xy*vec2(size))+ivec2(0,size.y/2);
+        ivec2 reference=referencePixel(atlasTexel(texelPosition));
         vec3 basis=texelFetch(texHD,reference,0).rgb;
         if (all(equal(floor(basis*31.0+0.5),floor(texColor.rgb*31.0+0.5)))) {
-            vec3 enhanced=texture(texHD,hdUV.xy).rgb;
+            vec3 enhanced=texture(texHD,materialUV(atlasTexel(texelPosition))).rgb;
             vec3 tint=min(floor(vertexColor.rgb*127.5+0.5),vec3(255.0))/128.0;
             modColor=clamp(enhanced*tint,0.0,1.0);
             enhancedPixel=true;
