@@ -1080,6 +1080,7 @@ static SDL_Surface* LoadHdImage(const char* filename) {
 }
 
 #include "cpu-material-adapter.h"
+#include "movie_prefetch.h"
 
 /* Reference alpha is unused by RGB555 matching. For a reviewed matte,
  * store a nearby colored reference texel there so black RGB cannot by itself
@@ -2776,6 +2777,9 @@ static SDL_Surface* BuildTitleDisplay(const u8* rgb) {
 static SDL_GPUTexture* UploadDisplayImage(
     DisplayImage* image, SDL_Surface* surface, unsigned generation) {
     unsigned width = surface->w, height = surface->h;
+    /* Direct3D 12 wants 256-byte rows. Otherwise SDL copies the picture again
+     * for each upload, reading it back from slow write-combined memory. */
+    const unsigned row = (width + 63) & ~63u;
     if (!image->texture || image->width != width || image->height != height) {
         ReleaseDisplayImage(image);
         SDL_GPUTextureCreateInfo info = {
@@ -2788,7 +2792,7 @@ static SDL_GPUTexture* UploadDisplayImage(
             .num_levels = 1};
         SDL_GPUTransferBufferCreateInfo transfer = {
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            .size = width * height * 4};
+            .size = row * height * 4};
         image->texture = SDL_CreateGPUTexture(device, &info);
         image->transfer = SDL_CreateGPUTransferBuffer(device, &transfer);
         if (!image->texture || !image->transfer) {
@@ -2805,7 +2809,7 @@ static SDL_GPUTexture* UploadDisplayImage(
     if (!mapped)
         return NULL;
     for (unsigned y = 0; y < height; ++y)
-        memcpy(mapped + (size_t)y * width * 4,
+        memcpy(mapped + (size_t)y * row * 4,
                (u8*)surface->pixels + (size_t)y * surface->pitch, width * 4);
     SDL_UnmapGPUTransferBuffer(device, image->transfer);
     SDL_GPUCommandBuffer* cmd = AcquireCmd();
@@ -2815,7 +2819,7 @@ static SDL_GPUTexture* UploadDisplayImage(
     if (!copy)
         return NULL;
     SDL_GPUTextureTransferInfo src = {.transfer_buffer = image->transfer,
-                                      .pixels_per_row = width,
+                                      .pixels_per_row = row,
                                       .rows_per_layer = height};
     SDL_GPUTextureRegion dst = {
         .texture = image->texture, .w = width, .h = height, .d = 1};
@@ -2848,6 +2852,7 @@ int Psyz_VideoSetMovieFrame(int page_y, const char* filename) {
             ReleaseDisplayImage(&movie_frames[i].gpu);
             movie_frames[i] = (MovieFrame){0};
         }
+        StopMoviePrefetch();
         return 0;
     }
     MovieFrame* frame = FindMovieFrame(page_y);
@@ -2866,16 +2871,12 @@ int Psyz_VideoSetMovieFrame(int page_y, const char* filename) {
     frame->surface = NULL;
     if (!filename || UseSoftwareBackend())
         return 0;
-    SDL_Surface* source = LoadHdImage(filename);
-    if (!source)
+    frame->surface = TakeMovieImage(filename);
+    if (!frame->surface)
         return 0;
-    if (source->w > 0 && source->w <= 4096 && source->h > 0 &&
-        source->h <= 4096)
-        frame->surface = SDL_ConvertSurface(source, SDL_PIXELFORMAT_RGBA32);
-    SDL_DestroySurface(source);
     frame->y = page_y;
     ++frame->generation;
-    return frame->surface != NULL;
+    return 1;
 }
 
 static SDL_GPUTexture* PrepareRgb24Display(void) {
@@ -3822,6 +3823,7 @@ static void QuitPlatform(void) {
     SDL_Log("[Native quit] stage=retire-begin device=%d", device != NULL);
 #endif
     SDL_RemoveEventWatch(WatchSwapchainResize, NULL);
+    StopMoviePrefetch();
     SoftwareRasterizer_SetMaterialSampler(NULL);
     CpuMaterialReset();
     if (device) {

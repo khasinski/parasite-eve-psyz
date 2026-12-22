@@ -32,6 +32,15 @@ int Psyz_VideoSetRgb24Backdrop(const char *filename, const unsigned char *refere
 #define PSYZ_HAS_MOVIE_FRAME_REPLACEMENT 1
 int Psyz_VideoSetMovieFrame(int page_y, const char *filename);
 
+/* Reads and decodes a coming replacement frame on another thread, so that
+ * Psyz_VideoSetMovieFrame finds it ready. Ask for up to PSYZ_MOVIE_PREFETCH_MAX
+ * frames after the current one, nearest first, each time one is shown; asking
+ * again costs nothing. A missing file is fine. Clearing both pages ends it.
+ * Returns 1 when the frame is on its way, 0 when it will be loaded on use. */
+#define PSYZ_HAS_MOVIE_FRAME_PREFETCH 1
+#define PSYZ_MOVIE_PREFETCH_MAX 3
+int Psyz_VideoPrefetchMovieFrame(const char *filename);
+
 typedef enum {
     /**
      * Auto-detect use of driver VSync (default)
