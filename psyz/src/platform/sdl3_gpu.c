@@ -1801,6 +1801,7 @@ static SDL_GPUGraphicsPipeline* CreatePsxPipeline(
                 .num_vertex_attributes = LENU(attribs),
             },
         .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+        .rasterizer_state = {.enable_depth_clip = true},
         .target_info =
             {
                 .color_target_descriptions = &target,
@@ -1849,6 +1850,7 @@ static SDL_GPUGraphicsPipeline* CreateClearPipeline(
                 .num_vertex_attributes = LENU(attribs),
             },
         .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP,
+        .rasterizer_state = {.enable_depth_clip = true},
         .target_info =
             {
                 .color_target_descriptions = &target,
@@ -2055,16 +2057,50 @@ static SDL_GPUDevice* CreatePsyzGpuDevice(void) {
         SDL_SetError("%s", first);
     return created;
 #else
-    return SDL_CreateGPUDevice(
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props)
+        return NULL;
 #if defined(_WIN32)
-        SDL_GPU_SHADERFORMAT_DXIL,
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
 #elif defined(__APPLE__)
-        SDL_GPU_SHADERFORMAT_MSL,
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
 #else
-        SDL_GPU_SHADERFORMAT_SPIRV,
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
 #endif
-        false, NULL);
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+    /* SDL requires these Vulkan features unless told otherwise, and then finds
+     * no usable device on GPUs without them, such as Android's Mali. Nothing
+     * here uses them. Without depth clamping every pipeline, the overlays'
+     * too, must set enable_depth_clip. */
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN,
+        false);
+    SDL_SetBooleanProperty(
+        props,
+        SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN,
+        false);
+    SDL_SetBooleanProperty(
+        props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+    SDL_GPUDevice* created = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props); /* keeps SDL_GetError */
+    return created;
 #endif
+}
+
+static char platform_init_error[512];
+const char* Psyz_VideoInitError(void) { return platform_init_error; }
+
+static bool PlatformInitFailed(const char* step) {
+    SDL_snprintf(platform_init_error, sizeof(platform_init_error), "%s: %s",
+                 step, SDL_GetError());
+    ERRORF("%s", platform_init_error);
+    return false;
 }
 
 bool InitPlatform() {
@@ -2131,17 +2167,23 @@ bool InitPlatform() {
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        ERRORF("SDL_Init: %s", SDL_GetError());
-        return false;
+        return PlatformInitFailed("SDL_Init");
     }
 
     GPU_TRACE("requested_SDL_GPU_SPIRV", 0, internal_res, 0);
     device = CreatePsyzGpuDevice();
     if (!device) {
-        ERRORF("SDL_CreateGPUDevice: %s", SDL_GetError());
-        return false;
+        return PlatformInitFailed("SDL_CreateGPUDevice");
     }
-    INFOF("SDL_GPU with driver %s", SDL_GetGPUDeviceDriver(device));
+    const SDL_PropertiesID gpu = SDL_GetGPUDeviceProperties(device);
+    INFOF(
+        "SDL_GPU with driver %s: %s, %s %s", SDL_GetGPUDeviceDriver(device),
+        SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_NAME_STRING, "?"),
+        SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, ""),
+        SDL_GetStringProperty(
+            gpu, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING,
+            SDL_GetStringProperty(
+                gpu, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "")));
     command_descriptor_limit =
         !strcmp(SDL_GetGPUDeviceDriver(device), "direct3d12") ? 1024u : 0u;
     /* Exercise the same command boundaries with other backends in headless
@@ -2165,8 +2207,7 @@ bool InitPlatform() {
     sdl3_window = SDL_CreateWindow(
         window_title, DEFAULT_FRONT_W, DEFAULT_FRONT_H, window_flags);
     if (!sdl3_window) {
-        ERRORF("SDL_CreateWindow: %s", SDL_GetError());
-        return false;
+        return PlatformInitFailed("SDL_CreateWindow");
     }
 
     // useful for offscreen rendering with SDL_VIDEODRIVER=offscreen
@@ -2192,7 +2233,7 @@ bool InitPlatform() {
         SDL_GetWindowFlags(sdl3_window) & SDL_WINDOW_FULLSCREEN;
 
     if (!CreateGpuResources()) {
-        return false;
+        return PlatformInitFailed("GPU resources");
     }
 
     cur_tpage = 0;

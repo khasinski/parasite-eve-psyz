@@ -49,6 +49,7 @@ int Psyz_GpuSetPageHd(
 int Psyz_GpuGetSpriteAtlasesEnabled(void) { return 0; }
 void Psyz_GpuSetSpriteAtlasesEnabled(int enabled) { (void)enabled; }
 void Psyz_GpuResetSpriteAtlases(void) {}
+const char* Psyz_VideoInitError(void) { return ""; }
 int Psyz_VideoSetMovieFrame(int y, const char* path) {
     (void)y;
     (void)path;

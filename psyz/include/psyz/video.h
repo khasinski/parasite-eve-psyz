@@ -21,6 +21,11 @@ extern "C" {
  */
 void Psyz_SetTitle(const char* str);
 
+/* Why the window or its renderer could not be created, "" when nothing failed.
+ * The SDL GPU renderer sets it on the first use of the display. */
+#define PSYZ_HAS_VIDEO_INIT_ERROR 1
+const char *Psyz_VideoInitError(void);
+
 /* Optional display-only PNG backdrop for an RGB24 screen. Pixels differing
  * from the supplied native RGB reference remain native UI. NULL disables it. */
 int Psyz_VideoSetRgb24Backdrop(const char *filename, const unsigned char *reference,
