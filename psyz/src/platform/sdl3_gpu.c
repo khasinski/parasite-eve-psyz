@@ -2777,6 +2777,9 @@ static SDL_Surface* BuildTitleDisplay(const u8* rgb) {
 static SDL_GPUTexture* UploadDisplayImage(
     DisplayImage* image, SDL_Surface* surface, unsigned generation) {
     unsigned width = surface->w, height = surface->h;
+    /* Direct3D 12 wants 256-byte rows. Otherwise SDL copies the picture again
+     * for each upload, reading it back from slow write-combined memory. */
+    const unsigned row = (width + 63) & ~63u;
     if (!image->texture || image->width != width || image->height != height) {
         ReleaseDisplayImage(image);
         SDL_GPUTextureCreateInfo info = {
@@ -2789,7 +2792,7 @@ static SDL_GPUTexture* UploadDisplayImage(
             .num_levels = 1};
         SDL_GPUTransferBufferCreateInfo transfer = {
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            .size = width * height * 4};
+            .size = row * height * 4};
         image->texture = SDL_CreateGPUTexture(device, &info);
         image->transfer = SDL_CreateGPUTransferBuffer(device, &transfer);
         if (!image->texture || !image->transfer) {
@@ -2806,7 +2809,7 @@ static SDL_GPUTexture* UploadDisplayImage(
     if (!mapped)
         return NULL;
     for (unsigned y = 0; y < height; ++y)
-        memcpy(mapped + (size_t)y * width * 4,
+        memcpy(mapped + (size_t)y * row * 4,
                (u8*)surface->pixels + (size_t)y * surface->pitch, width * 4);
     SDL_UnmapGPUTransferBuffer(device, image->transfer);
     SDL_GPUCommandBuffer* cmd = AcquireCmd();
@@ -2816,7 +2819,7 @@ static SDL_GPUTexture* UploadDisplayImage(
     if (!copy)
         return NULL;
     SDL_GPUTextureTransferInfo src = {.transfer_buffer = image->transfer,
-                                      .pixels_per_row = width,
+                                      .pixels_per_row = row,
                                       .rows_per_layer = height};
     SDL_GPUTextureRegion dst = {
         .texture = image->texture, .w = width, .h = height, .d = 1};
