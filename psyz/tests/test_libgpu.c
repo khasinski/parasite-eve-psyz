@@ -876,6 +876,81 @@ ZTEST(gpu, movie_frame_replaces_only_its_display_page) {
 #endif
 }
 
+#ifdef PSYZ_TEST_SDL_GPU
+static void SaveMovieFrame(const char* path, int width, Uint8 red) {
+    SDL_Surface* surface =
+        SDL_CreateSurface(width, width * 3 / 4, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, surface);
+    SDL_FillSurfaceRect(surface, NULL, SDL_MapSurfaceRGB(surface, red, 0, 0));
+    zassert_s32_eq(1, SDL_SaveBMP(surface, path));
+    SDL_DestroySurface(surface);
+}
+static int ShownMovieRed(int expected_width) {
+    int width, height;
+    unsigned char* pixels = Psyz_VideoAllocRenderedFrame(&width, &height);
+    zassert_ptr_ne(NULL, pixels);
+    zassert_s32_eq(expected_width, width);
+    int red = pixels[(width * (height / 2) + width / 2) * 3];
+    free(pixels);
+    return red;
+}
+#endif
+
+ZTEST(gpu, movie_frames_are_read_ahead) {
+#ifdef PSYZ_TEST_SDL_GPU
+    enum { FRAMES = 12 };
+    char path[FRAMES + PSYZ_MOVIE_PREFETCH_MAX + 1][32];
+    for (int i = 0; i < LEN(path); ++i)
+        snprintf(path[i], sizeof(path[i]), "movie-ahead-%02d.bmp", i);
+    for (int i = 0; i < FRAMES; ++i)
+        if (i != 5)
+            SaveMovieFrame(path[i], 72, (Uint8)(i * 16 + 8));
+    DISPENV display;
+    SetDefDispEnv(&display, 0, 0, 320, 240);
+    PutDispEnv(&display);
+    SetDispMask(1);
+    /* In order, with a missing file and the window running past the end. The
+     * width is not a multiple of 64: rows are padded for the upload. */
+    for (int i = 0; i < FRAMES; ++i) {
+        zassert_s32_eq(i != 5, Psyz_VideoSetMovieFrame(0, path[i]));
+        for (int n = 1; n <= PSYZ_MOVIE_PREFETCH_MAX; ++n)
+            zassert_s32_eq(1, Psyz_VideoPrefetchMovieFrame(path[i + n]));
+        zassert_s32_eq(
+            i != 5 ? i * 16 + 8 : 0, ShownMovieRed(i != 5 ? 72 : 320));
+    }
+    Psyz_VideoSetMovieFrame(-1, NULL);
+
+    /* A frame read ahead no longer needs its file. */
+    zassert_s32_eq(1, Psyz_VideoPrefetchMovieFrame(path[1]));
+    SDL_Delay(200);
+    remove(path[1]);
+    zassert_s32_eq(1, Psyz_VideoSetMovieFrame(0, path[1]));
+    zassert_s32_eq(24, ShownMovieRed(72));
+    /* It is handed out once, and clearing drops what is left. */
+    zassert_s32_eq(0, Psyz_VideoSetMovieFrame(0, path[1]));
+    zassert_s32_eq(1, Psyz_VideoPrefetchMovieFrame(path[2]));
+    SDL_Delay(200);
+    Psyz_VideoSetMovieFrame(-1, NULL);
+    remove(path[2]);
+    zassert_s32_eq(0, Psyz_VideoSetMovieFrame(0, path[2]));
+
+    /* Jumps leave stale requests behind; the wanted frame still comes. */
+    for (int jump = 0; jump < 20; ++jump) {
+        int i = 6 + jump * 5 % 6;
+        for (int n = 0; n < PSYZ_MOVIE_PREFETCH_MAX; ++n)
+            Psyz_VideoPrefetchMovieFrame(path[6 + (jump + n * 2) % 6]);
+        zassert_s32_eq(1, Psyz_VideoSetMovieFrame(0, path[i]));
+        zassert_s32_eq(i * 16 + 8, ShownMovieRed(72));
+    }
+    Psyz_VideoPrefetchMovieFrame(path[7]);
+    Psyz_VideoSetMovieFrame(-1, NULL);
+    for (int i = 0; i < FRAMES; ++i)
+        remove(path[i]);
+#else
+    zskip("requires the SDL GPU renderer");
+#endif
+}
+
 ZTEST(gpu, rgb24_hd_backdrop_preserves_native_ui_and_vram) {
 #ifdef PSYZ_TEST_SDL_GPU
     const char* backend = getenv("PSYZ_HEADLESS");

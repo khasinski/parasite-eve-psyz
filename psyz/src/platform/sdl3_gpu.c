@@ -1080,6 +1080,7 @@ static SDL_Surface* LoadHdImage(const char* filename) {
 }
 
 #include "cpu-material-adapter.h"
+#include "movie_prefetch.h"
 
 /* Reference alpha is unused by RGB555 matching. For a reviewed matte,
  * store a nearby colored reference texel there so black RGB cannot by itself
@@ -2848,6 +2849,7 @@ int Psyz_VideoSetMovieFrame(int page_y, const char* filename) {
             ReleaseDisplayImage(&movie_frames[i].gpu);
             movie_frames[i] = (MovieFrame){0};
         }
+        StopMoviePrefetch();
         return 0;
     }
     MovieFrame* frame = FindMovieFrame(page_y);
@@ -2866,16 +2868,12 @@ int Psyz_VideoSetMovieFrame(int page_y, const char* filename) {
     frame->surface = NULL;
     if (!filename || UseSoftwareBackend())
         return 0;
-    SDL_Surface* source = LoadHdImage(filename);
-    if (!source)
+    frame->surface = TakeMovieImage(filename);
+    if (!frame->surface)
         return 0;
-    if (source->w > 0 && source->w <= 4096 && source->h > 0 &&
-        source->h <= 4096)
-        frame->surface = SDL_ConvertSurface(source, SDL_PIXELFORMAT_RGBA32);
-    SDL_DestroySurface(source);
     frame->y = page_y;
     ++frame->generation;
-    return frame->surface != NULL;
+    return 1;
 }
 
 static SDL_GPUTexture* PrepareRgb24Display(void) {
@@ -3822,6 +3820,7 @@ static void QuitPlatform(void) {
     SDL_Log("[Native quit] stage=retire-begin device=%d", device != NULL);
 #endif
     SDL_RemoveEventWatch(WatchSwapchainResize, NULL);
+    StopMoviePrefetch();
     SoftwareRasterizer_SetMaterialSampler(NULL);
     CpuMaterialReset();
     if (device) {

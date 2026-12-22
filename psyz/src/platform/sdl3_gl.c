@@ -54,6 +54,10 @@ int Psyz_VideoSetMovieFrame(int y, const char* path) {
     (void)path;
     return 0;
 }
+int Psyz_VideoPrefetchMovieFrame(const char* path) {
+    (void)path;
+    return 0;
+}
 int Psyz_VideoSetRgb24Backdrop(
     const char* p, const unsigned char* r, int w, int h, int t, int b) {
     (void)p;
