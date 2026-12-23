@@ -3345,6 +3345,103 @@ ZTEST(gpu, rendered_capture_contains_internal_detail) {
 #endif
 }
 
+/* A face painted from one texel has the same UV at every corner. Above 1x the
+ * UV lands exactly on that texel's edge, where interpolation can come out just
+ * below it: no pixel may show the texel before it. */
+ZTEST(gpu, single_texel_polygon_keeps_its_texel_above_1x) {
+#ifdef PSYZ_TEST_SDL_GPU
+    extern void Psyz_PgxpNextFrame(void);
+    extern void Psyz_GteDataWrite(unsigned int, unsigned int);
+    extern void Psyz_GteCtrlWrite(unsigned int, unsigned int);
+    extern void Psyz_GteCommand(unsigned int);
+    extern void Psyz_GteStoreSxyTo(unsigned int, void*);
+    const char* headless = getenv("PSYZ_HEADLESS");
+    if (headless && !strcmp(headless, "1"))
+        zskip("requires SDL GPU");
+    static const unsigned scales[] = {2, 3, 4, 8};
+    static const u8 uv[][2] = {{156, 160}, {1, 1}, {255, 255}, {101, 37}};
+    static u16 texels[256 * 256];
+    RECT page = {512, 0, 256, 256},
+         screen = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+    /* red on the texels used, blue on all others */
+    for (unsigned i = 0; i < LEN(texels); ++i)
+        texels[i] = 0x7C00;
+    for (unsigned i = 0; i < LEN(uv); ++i)
+        texels[uv[i][1] * 256 + uv[i][0]] = 0x001F;
+    LoadImage(&page, (u_long*)texels);
+    DrawSync(0);
+    PutDrawEnv(&db[0].draw);
+    PutDispEnv(&db[0].disp);
+    SetDispMask(1);
+    Psyz_GteCtrlWrite(0, 4096);
+    Psyz_GteCtrlWrite(1, 0);
+    Psyz_GteCtrlWrite(2, 4096);
+    Psyz_GteCtrlWrite(3, 0);
+    Psyz_GteCtrlWrite(4, 4096);
+    Psyz_GteCtrlWrite(5, 0);
+    Psyz_GteCtrlWrite(6, 0);
+    Psyz_GteCtrlWrite(7, 512);
+    Psyz_GteCtrlWrite(24, (SCREEN_WIDTH / 2) << 16);
+    Psyz_GteCtrlWrite(25, (SCREEN_HEIGHT / 2) << 16);
+    Psyz_GteCtrlWrite(26, 256);
+    for (unsigned s = 0; s < LEN(scales); ++s)
+        for (int correction = 0; correction < 2; ++correction) {
+            Psyz_VideoSetInternalResolution(scales[s]);
+            Psyz_VideoSetGeometryCorrection(correction);
+            Psyz_PgxpNextFrame();
+            ClearImage(&screen, 0, 0, 0);
+            static POLY_GT3 triangles[60];
+            unsigned seed = 1;
+            for (unsigned i = 0; i < LEN(triangles); ++i) {
+                POLY_GT3* tri = &triangles[i];
+                const u8* at = uv[i % LEN(uv)];
+                setPolyGT3(tri);
+                setUV3(tri, at[0], at[1], at[0], at[1], at[0], at[1]);
+                setRGB0(tri, 128, 128, 128);
+                setRGB1(tri, 128, 128, 128);
+                setRGB2(tri, 128, 128, 128);
+                tri->tpage = GetTPage(2, 0, 512, 0);
+                int cx = (int)(i % 10) * 56 - 252,
+                    cy = (int)(i / 10) * 60 - 150;
+                for (unsigned k = 0; k < 3; ++k) {
+                    static const signed char corner[3][2] = {
+                        {-20, -18}, {20, -10}, {-4, 20}};
+                    seed = seed * 1103515245u + 12345u;
+                    int x = cx + corner[k][0] + (int)(seed >> 16 & 7);
+                    int y = cy + corner[k][1] + (int)(seed >> 19 & 7);
+                    int z = (int)(seed >> 22 & 127);
+                    Psyz_GteDataWrite(
+                        k * 2, (unsigned)(x & 0xFFFF) | (unsigned)y << 16);
+                    Psyz_GteDataWrite(k * 2 + 1, (unsigned)z);
+                }
+                Psyz_GteCommand(0x280030);
+                Psyz_GteStoreSxyTo(12, &tri->x0);
+                Psyz_GteStoreSxyTo(13, &tri->x1);
+                Psyz_GteStoreSxyTo(14, &tri->x2);
+                DrawPrim(tri);
+            }
+            DrawSync(0);
+            int w, h;
+            u8* image = Psyz_VideoAllocRenderedFrame(&w, &h);
+            zassert_ptr_ne(NULL, image);
+            unsigned right = 0, wrong = 0;
+            for (size_t i = 0; i < (size_t)w * h; ++i) {
+                right += image[i * 3] > 0;
+                wrong += image[i * 3 + 2] > 0;
+            }
+            free(image);
+            printf("one texel at %ux, correction %d: %u right, %u wrong\n",
+                   scales[s], correction, right, wrong);
+            zexpect_s32_eq(1, right > 1000);
+            zexpect_s32_eq(0, wrong);
+        }
+    Psyz_VideoSetGeometryCorrection(0);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires the SDL GPU renderer");
+#endif
+}
+
 ZTEST(gpu, thin_triangle_integer_attribute_boundary) {
     static u16 texels[256 * 128];
     for (unsigned y = 0; y < 128; ++y)
