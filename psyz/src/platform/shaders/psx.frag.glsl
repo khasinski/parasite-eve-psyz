@@ -100,9 +100,17 @@ float attributeRoundingBias() {
         ? 1.0 / 8192.0 : 0.0;
 }
 
+// Above 1x a corner's UV is exactly its texel's edge. A face painted from one
+// texel has that UV everywhere, and perspective interpolation lands on either
+// side of it: half its pixels showed the texel before. Far above the
+// interpolation error, far below anything visible.
+float polygonTexelBias() {
+    return passMode.y > 1u ? 1.0 / 1024.0 : attributeRoundingBias();
+}
+
 ivec2 resolvePosition() {
     // PS1 interpolates at integer pixel coordinates, the GPU at pixel centres.
-    vec2 uv = polygon != 0u ? rawUV + attributeRoundingBias() :
+    vec2 uv = polygon != 0u ? rawUV + polygonTexelBias() :
         rawUV - 0.5 * (dFdx(rawUV) + dFdy(rawUV)) + 1.0 / 512.0;
     ivec2 position = ivec2(floor(uv));
     if (nativeAffineAttributes()) {
