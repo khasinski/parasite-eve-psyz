@@ -3361,7 +3361,8 @@ ZTEST(gpu, single_texel_polygon_keeps_its_texel_above_1x) {
     static const unsigned scales[] = {2, 3, 4, 8};
     static const u8 uv[][2] = {{156, 160}, {1, 1}, {255, 255}, {101, 37}};
     static u16 texels[256 * 256];
-    RECT page = {512, 0, 256, 256}, screen = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+    RECT page = {512, 0, 256, 256},
+         screen = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
     /* red on the texels used, blue on all others */
     for (unsigned i = 0; i < LEN(texels); ++i)
         texels[i] = 0x7C00;
@@ -3400,7 +3401,8 @@ ZTEST(gpu, single_texel_polygon_keeps_its_texel_above_1x) {
                 setRGB1(tri, 128, 128, 128);
                 setRGB2(tri, 128, 128, 128);
                 tri->tpage = GetTPage(2, 0, 512, 0);
-                int cx = (int)(i % 10) * 56 - 252, cy = (int)(i / 10) * 60 - 150;
+                int cx = (int)(i % 10) * 56 - 252,
+                    cy = (int)(i / 10) * 60 - 150;
                 for (unsigned k = 0; k < 3; ++k) {
                     static const signed char corner[3][2] = {
                         {-20, -18}, {20, -10}, {-4, 20}};
