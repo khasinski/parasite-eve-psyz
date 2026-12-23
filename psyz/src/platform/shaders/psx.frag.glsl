@@ -105,7 +105,7 @@ float attributeRoundingBias() {
 // side of it: half its pixels showed the texel before. Far above the
 // interpolation error, far below anything visible.
 float polygonTexelBias() {
-    return passMode.y > 1u ? 1.0 / 1024.0 : attributeRoundingBias();
+    return passMode.y > 1u ? 1.0 / 256.0 : attributeRoundingBias();
 }
 
 ivec2 resolvePosition() {

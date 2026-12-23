@@ -227,7 +227,7 @@ static const char fragment_shader_body[] = {
     "    vec2 uv = rawUV - 0.5 * (dFdx(rawUV) + dFdy(rawUV)) + 1.0 / 512.0;\n"
     "    if (polygon != 0u) {\n"
     /* scaled: as polygonTexelBias in shaders/psx.frag.glsl */
-    "        uv = rawUV + 1.0 / 1024.0;\n"
+    "        uv = rawUV + 1.0 / 256.0;\n"
     "        if (nativeGrid) {\n"
     "            uvec2 d = uvec2(ivec2(gl_FragCoord.xy) - uvOrigin.xy);\n"
     "            uvec2 q = uvec2(uvOrigin.zw) + uvGradient.xz * d.x + "
