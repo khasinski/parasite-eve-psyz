@@ -1146,6 +1146,10 @@ static SDL_GPUTexture* EnsureSpriteAtlasTexture(void) {
                : NULL;
 }
 
+static unsigned SpriteAtlasRows(void);
+static bool BankHdLeavesPageCorner(void);
+static void BankHdChanged(int bank, int x, int y, int w, int h);
+
 int Psyz_GpuSetPageHd(
     unsigned tpage, unsigned clut_y0, unsigned clut_y1, const void* rgba,
     const void* ref, int width, int height, int pitch) {
@@ -1161,7 +1165,8 @@ int Psyz_GpuSetPageHd(
     const int last = width - 1;
     /* the corner must be free of ordinary atlas cells */
     if (!page_hd.reserved &&
-        sprite_atlas_cells > HD_ATLAS_COLUMNS * PAGE_HD_ROW0)
+        (sprite_atlas_cells > HD_ATLAS_COLUMNS * PAGE_HD_ROW0 ||
+         !BankHdLeavesPageCorner()))
         return 0;
     SDL_GPUTexture* texture = EnsureSpriteAtlasTexture();
     if (!texture)
@@ -1319,10 +1324,9 @@ static int UploadSpriteAtlas(
     uint64_t key, SDL_Surface* source, const char* name) {
     int w = source->w, h = source->h;
     size_t bytes = (size_t)w * (size_t)h * 4;
-    /* the reserved page corner starts at material row PAGE_HD_ROW0: cells stop
-     * above it once used */
-    unsigned capacity =
-        HD_ATLAS_COLUMNS * (page_hd.reserved ? PAGE_HD_ROW0 : HD_ATLAS_ROWS);
+    /* cells stop above the rows kept for the HD page and the extra banks'
+     * pictures, once those are used */
+    unsigned capacity = HD_ATLAS_COLUMNS * SpriteAtlasRows();
     if (w <= 0 || h <= 0 || w % 68 || h % 136 || w > 16 * 68 || h > 16384 ||
         sprite_atlas_count >= 512 || sprite_atlas_cells > capacity ||
         (unsigned)(w / 68) * (unsigned)(h / 136) >
@@ -2410,6 +2414,7 @@ int Psyz_GpuLoadExtraTexture(
         extra_texture_dirty[bank].first = 0;
         extra_texture_dirty[bank].last = VRAM_H;
     }
+    BankHdChanged(bank, x, y, w, h);
     for (int row = 0; row < h; ++row)
         memcpy(psyz_extra_texture[bank] + (y + row) * VRAM_W + x,
                pixels + (size_t)row * w, (size_t)w * sizeof(u16));
@@ -2429,11 +2434,14 @@ int Psyz_GpuClearExtraTextureBank(int bank) {
     if (bank < 1 || bank > PSYZ_EXTRA_BANKS)
         return -1;
     Psyz_GpuFlushQueued();
+    BankHdChanged(bank, 0, 0, VRAM_W, VRAM_H);
     free(psyz_extra_texture[bank]);
     psyz_extra_texture[bank] = NULL;
     extra_texture_dirty[bank].first = extra_texture_dirty[bank].last = 0;
     return 0;
 }
+
+#include "bank_hd.h"
 
 // mirror a native VRAM region into the scaled render target
 static void SyncNativeVramToScaled(int x, int y, int w, int h) {
@@ -3916,6 +3924,7 @@ static void QuitPlatform(void) {
         page_hd.active = false;
         page_hd.reserved = false;
         page_hd_wins = 0;
+        BankHdQuit();
         sprite_atlas_count = 0;
         sprite_atlas_bytes = 0;
         next_sprite_atlas = NULL;
@@ -5079,6 +5088,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
             }
             if (isTextured && !(tpage & PSYZ_TPAGE_BANK_MASK))
                 DuckApply(vertex_cur, (unsigned)nVertices, tpage, clut);
+            else if (isTextured)
+                BankHdApply(vertex_cur, (unsigned)nVertices, tpage, clut);
             if (dialogue_glyph >= 0 && font_context == 1 && nVertices == 4 &&
                 tpage == 5 && clut == 0x089c) {
                 unsigned u = (dialogue_glyph % 21) * 12 + font_crop,
