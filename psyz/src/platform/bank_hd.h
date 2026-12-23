@@ -13,7 +13,7 @@
 #define BANK_HD_COLUMNS (HD_ATLAS_WIDTH / BANK_HD_COLUMN_W)
 #define BANK_HD_MAX (BANK_HD_COLUMNS * 2u)
 typedef struct {
-    int id; /* 0: free */
+    int id;               /* 0: free */
     int bank, x, y, w, h; /* halfwords and rows of the bank */
     unsigned clut;
     unsigned half, column, columns; /* where it is in the atlas */
@@ -71,7 +71,8 @@ static void BankHdChanged(int bank, int x, int y, int w, int h) {
                   clut_y = (int)(hd->clut >> 6);
         if ((hd->x < x + w && x < hd->x + hd->w && hd->y < y + h &&
              y < hd->y + hd->h) ||
-            (hd->clut != PSYZ_EXTRA_HD_ANY_CLUT && clut_y >= y && clut_y < y + h && clut_x >= x && clut_x < x + w))
+            (hd->clut != PSYZ_EXTRA_HD_ANY_CLUT && clut_y >= y &&
+             clut_y < y + h && clut_x >= x && clut_x < x + w))
             BankHdDrop(hd);
     }
 }
@@ -105,8 +106,8 @@ int Psyz_GpuSetExtraTextureHd(
     int width, int height, int pitch) {
     if (bank < 1 || bank > PSYZ_EXTRA_BANKS || !rgba || x < 0 || y < 0 ||
         w <= 0 || h <= 0 || x > VRAM_W - w || y > VRAM_H - h ||
-        (clut > 0x7fffu && clut != PSYZ_EXTRA_HD_ANY_CLUT) || width <= 0 || height <= 0 ||
-        width > (int)(BANK_HD_COLUMN_W * 4u - 4u) ||
+        (clut > 0x7fffu && clut != PSYZ_EXTRA_HD_ANY_CLUT) || width <= 0 ||
+        height <= 0 || width > (int)(BANK_HD_COLUMN_W * 4u - 4u) ||
         height > (int)(BANK_HD_COLUMN_H - 4u) || pitch < width * 4)
         return -1;
     if (UseSoftwareBackend() || gpu_failed || !device ||
@@ -186,8 +187,19 @@ int Psyz_GpuSetExtraTextureHd(
     SDL_ReleaseGPUTransferBuffer(device, upload);
     bank_hd_reserved = true;
     bank_hd_last_id = bank_hd_last_id == INT32_MAX ? 1 : bank_hd_last_id + 1;
-    *slot = (BankHd){bank_hd_last_id, bank, x, y, w, h, clut, half, column,
-                     need, (unsigned)width, (unsigned)height};
+    *slot = (BankHd){
+        bank_hd_last_id,
+        bank,
+        x,
+        y,
+        w,
+        h,
+        clut,
+        half,
+        column,
+        need,
+        (unsigned)width,
+        (unsigned)height};
     ++bank_hd_count;
     return slot->id;
 }
@@ -196,8 +208,8 @@ int Psyz_GpuSetExtraTextureHd(
  * corner samples the picture there (mode 5: the picture's colour, and the
  * native texel's transparency and blending). */
 static void BankHdApply(Vertex* v, unsigned n, unsigned page, unsigned clut) {
-    if (!bank_hd_count || !scaled_vram_render ||
-        internal_res <= 1 || cur_twin != TWIN_PACK(255, 255, 0, 0))
+    if (!bank_hd_count || !scaled_vram_render || internal_res <= 1 ||
+        cur_twin != TWIN_PACK(255, 255, 0, 0))
         return;
     const int bank = (int)((page & PSYZ_TPAGE_BANK_MASK) >> 9);
     const unsigned depth = (page >> 7) & 3u;
@@ -214,11 +226,11 @@ static void BankHdApply(Vertex* v, unsigned n, unsigned page, unsigned clut) {
         bool inside = true;
         float at[4][2];
         for (unsigned k = 0; k < n && inside; ++k) {
-            at[k][0] = (left + (float)v[k].u / texels - (float)hd->x) /
-                       (float)hd->w;
+            at[k][0] =
+                (left + (float)v[k].u / texels - (float)hd->x) / (float)hd->w;
             at[k][1] = (top + (float)v[k].v - (float)hd->y) / (float)hd->h;
-            inside = at[k][0] >= 0.0f && at[k][0] <= 1.0f &&
-                     at[k][1] >= 0.0f && at[k][1] <= 1.0f;
+            inside = at[k][0] >= 0.0f && at[k][0] <= 1.0f && at[k][1] >= 0.0f &&
+                     at[k][1] <= 1.0f;
         }
         if (!inside)
             continue;

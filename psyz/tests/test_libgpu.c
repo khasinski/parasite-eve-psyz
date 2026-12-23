@@ -5700,20 +5700,20 @@ ZTEST(gpu, extra_texture_bank_shows_hd_picture_without_changing_native_vram) {
     zassert_s32_eq(-1, HD_SET(0, clut));
     zassert_s32_eq(-1, Psyz_GpuSetExtraTextureHd(
                            2, 1000, 0, 32, 64, clut, rgba, 8, 8, 32));
-    zassert_s32_eq(-1, Psyz_GpuSetExtraTextureHd(
-                           2, 512, 0, 32, 64, clut, rgba, 8, 8, 31));
     zassert_s32_eq(
-        0, Psyz_GpuLoadExtraTexture(2, 512, 0, 32, 64, texels));
+        -1, Psyz_GpuSetExtraTextureHd(2, 512, 0, 32, 64, clut, rgba, 8, 8, 31));
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(2, 512, 0, 32, 64, texels));
     zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(2, 512, 300, 256, 1, palette));
     POLY_FT4 polygon = {0};
     SetPolyF4Img(&polygon, 16, 16, 64, 64, 0, 0, page, clut, 0);
     polygon.u1 = polygon.u3 = 63;
     polygon.v2 = polygon.v3 = 63;
     setRGB0(&polygon, 128, 128, 128);
-    /* what each step shows left, right and in the transparent row: b, r, y, - */
-    static const char* const shows[] = {"bb-", "ry-", "ry-", "ry-", "ry-",
-                                        "bb-", "bb-", "ry-", "bb-",
-                                        "rr-", "ry-"};
+    /* what each step shows left, right and in the transparent row: b, r, y, -
+     */
+    static const char* const shows[] = {
+        "bb-", "ry-", "ry-", "ry-", "ry-", "bb-",
+        "bb-", "ry-", "bb-", "rr-", "ry-"};
     int id = 0;
     for (int step = 0; step < 11; step++) {
         if (step == 1)
@@ -5729,8 +5729,9 @@ ZTEST(gpu, extra_texture_bank_shows_hd_picture_without_changing_native_vram) {
                 0, Psyz_GpuLoadExtraTexture(2, 0, 0, 32, 64, texels));
         if (step == 5) {
             zassert_s32_eq(1, Psyz_GpuHasExtraTextureHd(id));
-            zassert_s32_eq( /* its own palette */
-                0, Psyz_GpuLoadExtraTexture(2, 512, 300, 256, 1, palette));
+            zassert_s32_eq(/* its own palette */
+                           0, Psyz_GpuLoadExtraTexture(
+                                  2, 512, 300, 256, 1, palette));
             zassert_s32_eq(0, Psyz_GpuHasExtraTextureHd(id));
         }
         if (step == 6) /* another palette's */
@@ -5754,8 +5755,7 @@ ZTEST(gpu, extra_texture_bank_shows_hd_picture_without_changing_native_vram) {
         zassert_ptr_ne(NULL, frame);
         static const int at[3][2] = {{32, 48}, {64, 48}, {32, 18}};
         for (int k = 0; k < 3; k++) {
-            const u8* p =
-                frame + ((size_t)at[k][1] * 2 * w + at[k][0] * 2) * 3;
+            const u8* p = frame + ((size_t)at[k][1] * 2 * w + at[k][0] * 2) * 3;
             const char c = p[0] > 200 ? (p[1] > 200 ? 'y' : 'r')
                                       : (p[2] > 200 ? 'b' : '-');
             zexpect_s32_eq(shows[step][k], c);
@@ -5789,8 +5789,8 @@ ZTEST(gpu, extra_texture_bank_shows_hd_picture_without_changing_native_vram) {
                               100 + i, big, big_w, big_h, big_w * 4) < 0);
     zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(2, 512, 0, 32, 64, texels));
     zexpect_s32_eq(0, HD_SET(2, clut));
-    zexpect_s32_eq(1, Psyz_GpuLoadSpriteAtlasPixels(
-                          200, big, 68, 136, 68 * 4) < 0);
+    zexpect_s32_eq(
+        1, Psyz_GpuLoadSpriteAtlasPixels(200, big, 68, 136, 68 * 4) < 0);
     Psyz_GpuResetSpriteAtlases();
     zexpect_s32_eq(1, HD_SET(2, clut) > 0);
     free(big);
