@@ -1056,6 +1056,17 @@ int Psyz_GpuClearExtraTextureBank(int bank) {
     return -1;
 }
 
+/* HD pictures need the SDL_GPU renderer. */
+int Psyz_GpuSetExtraTextureHd(
+    int bank, int x, int y, int w, int h, unsigned int clut, const void* rgba,
+    int width, int height, int pitch) {
+    (void)bank, (void)x, (void)y, (void)w, (void)h, (void)clut, (void)rgba;
+    (void)width, (void)height, (void)pitch;
+    return 0;
+}
+int Psyz_GpuHasExtraTextureHd(int id) { return (void)id, 0; }
+void Psyz_GpuReleaseExtraTextureHd(int id) { (void)id; }
+
 void Psyz_VideoSetDrawArea(PsyzRect rect) {
     draw_area_rect = rect;
     UpdateOutputMapping();

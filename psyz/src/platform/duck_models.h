@@ -556,8 +556,8 @@ static DuckImage* DuckLoadImage(unsigned entry) {
     }
     unsigned cells = DUCK_ARENA_ROWS * HD_ATLAS_COLUMNS;
     size_t bytes = (size_t)aw * ah * 4;
-    if (start > HD_ATLAS_COLUMNS * HD_ATLAS_ROWS ||
-        cells > HD_ATLAS_COLUMNS * HD_ATLAS_ROWS - start ||
+    if (start > HD_ATLAS_COLUMNS * SpriteAtlasRows() ||
+        cells > HD_ATLAS_COLUMNS * SpriteAtlasRows() - start ||
         aw > HD_ATLAS_WIDTH || sy + ah > DUCK_ARENA_ROWS * 68 ||
         bytes > DUCK_UPLOAD_BUDGET - duck_upload_bytes) {
         SDL_DestroySurface(rgba);

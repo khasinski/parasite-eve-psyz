@@ -5664,6 +5664,144 @@ ZTEST(gpu, extra_texture_bank_rejects_bad_areas) {
 #endif
 }
 
+ZTEST(gpu, extra_texture_bank_shows_hd_picture_without_changing_native_vram) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
+    extern void ResetPlatform(void);
+    DISPENV disp;
+    DRAWENV draw;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    enum { SIDE = 512 };
+    static unsigned rgba[SIDE * SIDE];
+    /* left half red, right half yellow */
+    for (int i = 0; i < SIDE * SIDE; i++)
+        rgba[i] = i % SIDE < SIDE / 2 ? 0xff0000ffu : 0xff00ffffu;
+    /* 64x64 texels of 8-bit blue, but for a transparent row at the top */
+    static u16 texels[32 * 64];
+    u16 palette[256] = {0, 0x7c00};
+    for (int i = 0; i < 32 * 64; i++)
+        texels[i] = i < 32 * 8 ? 0 : 0x0101;
+    const u16 page = GetTPage(1, 0, 512, 0) | PSYZ_TPAGE_BANK(2);
+    const u16 clut = GetClut(512, 300);
+#define HD_SET(bank_, clut_)                                                   \
+    Psyz_GpuSetExtraTextureHd(                                                 \
+        bank_, 512, 0, 32, 64, clut_, rgba, SIDE, SIDE, SIDE * 4)
+    Psyz_GpuClearExtraTextureBank(2);
+    zassert_s32_eq(0, HD_SET(2, clut)); /* nothing is loaded there */
+    zassert_s32_eq(-1, HD_SET(0, clut));
+    zassert_s32_eq(-1, Psyz_GpuSetExtraTextureHd(
+                           2, 1000, 0, 32, 64, clut, rgba, 8, 8, 32));
+    zassert_s32_eq(
+        -1, Psyz_GpuSetExtraTextureHd(2, 512, 0, 32, 64, clut, rgba, 8, 8, 31));
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(2, 512, 0, 32, 64, texels));
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(2, 512, 300, 256, 1, palette));
+    POLY_FT4 polygon = {0};
+    SetPolyF4Img(&polygon, 16, 16, 64, 64, 0, 0, page, clut, 0);
+    polygon.u1 = polygon.u3 = 63;
+    polygon.v2 = polygon.v3 = 63;
+    setRGB0(&polygon, 128, 128, 128);
+    /* what each step shows left, right and in the transparent row: b, r, y, -
+     */
+    static const char* const shows[] = {
+        "bb-", "ry-", "ry-", "ry-", "ry-", "bb-",
+        "bb-", "ry-", "bb-", "rr-", "ry-"};
+    int id = 0;
+    for (int step = 0; step < 11; step++) {
+        if (step == 1)
+            zassert_s32_eq(1, (id = HD_SET(2, clut)) > 0);
+        if (step == 2)
+            Psyz_GpuSetSpriteAtlasesEnabled(0);
+        if (step == 3) {
+            Psyz_GpuSetSpriteAtlasesEnabled(1);
+            Psyz_GpuResetSpriteAtlases(); /* a new room */
+        }
+        if (step == 4) /* another part of the bank */
+            zassert_s32_eq(
+                0, Psyz_GpuLoadExtraTexture(2, 0, 0, 32, 64, texels));
+        if (step == 5) {
+            zassert_s32_eq(1, Psyz_GpuHasExtraTextureHd(id));
+            zassert_s32_eq(/* its own palette */
+                           0, Psyz_GpuLoadExtraTexture(
+                                  2, 512, 300, 256, 1, palette));
+            zassert_s32_eq(0, Psyz_GpuHasExtraTextureHd(id));
+        }
+        if (step == 6) /* another palette's */
+            zassert_s32_eq(1, HD_SET(2, GetClut(512, 301)) > 0);
+        if (step == 7)
+            zassert_s32_eq(1, (id = HD_SET(2, clut)) > 0);
+        if (step == 8)
+            Psyz_GpuReleaseExtraTextureHd(id);
+        if (step == 9) /* a red one, for any palette */
+            zassert_s32_eq(1, Psyz_GpuSetExtraTextureHd(
+                                  2, 512, 0, 32, 64, PSYZ_EXTRA_HD_ANY_CLUT,
+                                  rgba, SIDE / 2, SIDE, SIDE * 4) > 0);
+        if (step == 10) /* the palette's own goes first */
+            zassert_s32_eq(1, HD_SET(2, clut) > 0);
+        RECT screen = {0, 0, 320, 224}, center = {32, 48, 2, 1};
+        u16 native[2] = {0};
+        ClearImage(&screen, 0, 0, 0);
+        DrawPrim(&polygon);
+        int w, h;
+        u8* frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+        zassert_ptr_ne(NULL, frame);
+        static const int at[3][2] = {{32, 48}, {64, 48}, {32, 18}};
+        for (int k = 0; k < 3; k++) {
+            const u8* p = frame + ((size_t)at[k][1] * 2 * w + at[k][0] * 2) * 3;
+            const char c = p[0] > 200 ? (p[1] > 200 ? 'y' : 'r')
+                                      : (p[2] > 200 ? 'b' : '-');
+            zexpect_s32_eq(shows[step][k], c);
+        }
+        free(frame);
+        StoreImage(&center, (u_long*)native);
+        DrawSync(0);
+        zexpect_s32_eq(0x7c00, native[0] & 0x7fff);
+    }
+    /* as many as fit, then no more, and one more once one has gone */
+    int ids[80], n = 0;
+    while (n < 80 && (ids[n] = HD_SET(2, GetClut(0, n))) > 0)
+        n++;
+    zexpect_s32_eq(1, n >= 48 && n < 80);
+    zexpect_s32_eq(0, ids[n]);
+    Psyz_GpuReleaseExtraTextureHd(ids[3]);
+    zexpect_s32_eq(1, HD_SET(2, clut) > 0);
+    zexpect_s32_eq(1, Psyz_GpuHasExtraTextureHd(ids[4]));
+    ResetPlatform();
+    gpu_setup();
+    zexpect_s32_eq(0, Psyz_GpuHasExtraTextureHd(ids[4]));
+    /* room pictures there first: refused, but no more of them go in, and
+     * there is room once their owner starts over */
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    const int big_w = 16 * 68, big_h = 120 * 136;
+    unsigned* big = calloc((size_t)big_w * big_h, 4);
+    zassert_ptr_ne(NULL, big);
+    for (int i = 0; i < 6; i++) /* 48 of the 60 rows */
+        zexpect_s32_eq(0, Psyz_GpuLoadSpriteAtlasPixels(
+                              100 + i, big, big_w, big_h, big_w * 4) < 0);
+    zassert_s32_eq(0, Psyz_GpuLoadExtraTexture(2, 512, 0, 32, 64, texels));
+    zexpect_s32_eq(0, HD_SET(2, clut));
+    zexpect_s32_eq(
+        1, Psyz_GpuLoadSpriteAtlasPixels(200, big, 68, 136, 68 * 4) < 0);
+    Psyz_GpuResetSpriteAtlases();
+    zexpect_s32_eq(1, HD_SET(2, clut) > 0);
+    free(big);
+#undef HD_SET
+    Psyz_GpuClearExtraTextureBank(2);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires SDL GPU");
+#endif
+}
+
 ZTEST(gpu, extra_texture_bank_survives_graphics_restart) {
 #if defined(__psyz) && !defined(__PSP__)
     if (!Psyz_GpuGetExtraTextureBankCount())

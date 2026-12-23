@@ -168,6 +168,34 @@ int Psyz_GpuLoadExtraTexture(
 /** Empty a bank and free its memory; its tpage bits are ignored again.
  * @return 0 on success, negative for a bad bank */
 int Psyz_GpuClearExtraTextureBank(int bank);
+
+#define PSYZ_EXTRA_HD_ANY_CLUT 0x8000u
+/**
+ * @brief Show an HD picture for an area of an extra texture bank
+ *
+ * A textured polygon whose texels all lie in the area, drawn with palette
+ * `clut`, takes its colours from the picture, which is stretched over the area.
+ * The native texels keep their transparency, STP and blending. Display only:
+ * it needs an internal resolution above 1x, and does not follow
+ * Psyz_GpuSetSpriteAtlasesEnabled: whoever sets a picture can release it.
+ * The picture is copied. It goes when the bank's pixels or palette there are
+ * loaded again, when the bank is cleared, and on a graphics restart;
+ * Psyz_GpuResetSpriteAtlases leaves it. Setting the first one takes 16 of the
+ * 60 rows of the storage HD sprite atlases share.
+ *
+ * @param x,y,w,h the area, in halfwords and rows of the bank
+ * @param clut the palette word its polygons use, or PSYZ_EXTRA_HD_ANY_CLUT for
+ * all of them (one set for the polygon's own goes first); 15-bit texels ignore it
+ * @param rgba RGBA pixels, up to 2060x1084; alpha is not used
+ * @return its number, above 0; 0 when there is no room or no GPU backend, or
+ * nothing is loaded in the bank; negative for a bad argument
+ */
+int Psyz_GpuSetExtraTextureHd(
+    int bank, int x, int y, int w, int h, unsigned int clut, const void *rgba,
+    int width, int height, int pitch);
+/** @return 1 while the picture is there */
+int Psyz_GpuHasExtraTextureHd(int id);
+void Psyz_GpuReleaseExtraTextureHd(int id);
 /** @} */
 
 /**
