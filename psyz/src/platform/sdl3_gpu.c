@@ -628,7 +628,7 @@ static struct {
 /* Optional windows: palette k of the page (16 per CLUT row from clut_y0) shows
  * the square x,y,size of the picture, so 8-bit UVs address it at size/256
  * pixels per step. */
-static unsigned short page_hd_win[64][3];
+static unsigned short page_hd_win[128][3];
 static unsigned page_hd_wins;
 static SDL_GPUTexture* sprite_atlas_texture;
 static unsigned sprite_atlas_cells;
@@ -1198,8 +1198,15 @@ int Psyz_GpuSetPageHd(
             for (unsigned x = 0; x < side; ++x) {
                 int sx = (int)x - 2;
                 sx = sx < 0 ? 0 : sx > last ? last : sx;
-                memcpy(dst + x * 4u, src + (size_t)sx * 4u, 3);
-                dst[x * 4u + 3] = 255;
+                /* Keep the material plane's authored coverage alpha so the
+                 * full-coverage page mode (hdUV.z=8) can draw clean glyph
+                 * edges outside the native pixel silhouette. */
+                if (plane == 0) {
+                    memcpy(dst + x * 4u, src + (size_t)sx * 4u, 4);
+                } else {
+                    memcpy(dst + x * 4u, src + (size_t)sx * 4u, 3);
+                    dst[x * 4u + 3] = 255;
+                }
             }
         }
     SDL_UnmapGPUTransferBuffer(device, upload);
@@ -1243,8 +1250,8 @@ int Psyz_GpuSetPageHdWindows(const unsigned short* xys, int count) {
         page_hd_wins = 0;
         return 1;
     }
-    if (count > 64)
-        count = 64;
+    if (count > 128)
+        count = 128;
     Draw_FlushBuffer();
     memcpy(page_hd_win, xys, (size_t)count * 3u * sizeof(unsigned short));
     page_hd_wins = (unsigned)count;
@@ -5083,7 +5090,10 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                         (top + oy +
                          ((float)(vertex_cur[i].v & 255u) + 0.5f) * k) /
                         (float)HD_ATLAS_HEIGHT;
-                    vertex_cur[i].hd_uv[2] = 1.0f;
+                    /* Full-coverage page mode: sample the authored HD
+                     * material directly with its own alpha instead of
+                     * matching the native pixel silhouette. */
+                    vertex_cur[i].hd_uv[2] = 8.0f;
                 }
             }
             if (isTextured && !(tpage & PSYZ_TPAGE_BANK_MASK))
@@ -5371,6 +5381,39 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                                ? 2
                                : 3)
                         : (sprite_atlases_enabled ? coverage : 0);
+            }
+        } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
+                   !(tpage & PSYZ_TPAGE_BANK_MASK) &&
+                   (tpage & 31u) == page_hd.tpage &&
+                   (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
+                   (unsigned)(clut >> 6) <= page_hd.clut_y1) {
+            /* A HUD/UI sprite drawn from an HD page: sample the same page
+             * picture using the sprite corner UVs (as the polygon path does). */
+            float left = (float)(PAGE_HD_COL0 * 68u + 2u),
+                  top = (float)(PAGE_HD_ROW0 * 68u + 2u);
+            for (int i = 0; i < 4; ++i) {
+                float k = (float)page_hd.size / 256.0f, ox = 0.0f, oy = 0.0f;
+                unsigned wi =
+                    (((unsigned)clut >> 6) - page_hd.clut_y0) * 16u +
+                    ((unsigned)clut & 15u);
+                if (wi < page_hd_wins) {
+                    ox = page_hd_win[wi][0];
+                    oy = page_hd_win[wi][1];
+                    k = (float)page_hd_win[wi][2] / 256.0f;
+                }
+                /* Sprites interpolate rawUV across their native texel edges;
+                 * the +0.5 used for polygon texel centres shifts the page
+                 * picture by half a native texel. Map the edges directly.
+                 * Keep the raw u16 corner so a sprite ending exactly at 256
+                 * (the 24x24 target pointer) reaches the strip's right edge
+                 * instead of wrapping to 0 through the 8-bit UV mask. */
+                vertex_cur[i].hd_uv[0] =
+                    (left + ox + (float)vertex_cur[i].u * k) /
+                    (float)HD_ATLAS_WIDTH;
+                vertex_cur[i].hd_uv[1] =
+                    (top + oy + (float)vertex_cur[i].v * k) /
+                    (float)HD_ATLAS_HEIGHT;
+                vertex_cur[i].hd_uv[2] = 8.0f;
             }
         }
         for (int i = 0; i < 4; ++i) {
