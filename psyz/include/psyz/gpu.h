@@ -118,6 +118,27 @@ int Psyz_GpuSetPageHd(unsigned int tpage, unsigned int clut_y0, unsigned int clu
                       const void *rgba, const void *ref, int width, int height, int pitch);
 
 /**
+ * @brief A picture for 2D elements (menu letters, icons) at any resolution
+ *
+ * Psyz_GpuSelectUiSheet picks the rectangle (in sheet pixels, corners may be
+ * swapped to mirror it) the next textured GP0 primitive shows, if that is an
+ * opaque sprite (0x64) or flat quad (0x2C); any other uses the pick up and
+ * draws as always. The sheet's own alpha is the coverage, so edges are smooth
+ * and need not follow the original texels; the primitive's colour still tints
+ * it. Display only: the emulated VRAM gets the original. Select from a queued
+ * user command (Psyz_GpuRegisterCommandHandler) when drawing from an OT.
+ *
+ * @param rgba width x height RGBA pixels, straight alpha, copied; NULL turns
+ * the sheet off
+ * @return 1 when set, 0 when unavailable (no GPU backend), -1 for a bad size
+ * (1 to 4096 a side)
+ */
+int Psyz_GpuLoadUiSheet(const void *rgba, int width, int height);
+/** @return 1 while the sheet shows (needs an internal resolution above 1x) */
+int Psyz_GpuHasUiSheet(void);
+void Psyz_GpuSelectUiSheet(float x0, float y0, float x1, float y1);
+
+/**
  * @brief Keep a CPU copy of the VRAM (off by default)
  *
  * When on, image uploads (LoadImage), fills (ClearImage) and copies

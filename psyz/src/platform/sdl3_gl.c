@@ -46,6 +46,18 @@ int Psyz_GpuSetPageHd(
     (void)pitch;
     return 0;
 }
+int Psyz_GpuLoadUiSheet(const void* rgba, int width, int height) {
+    (void)width;
+    (void)height;
+    return !rgba;
+}
+int Psyz_GpuHasUiSheet(void) { return 0; }
+void Psyz_GpuSelectUiSheet(float x0, float y0, float x1, float y1) {
+    (void)x0;
+    (void)y0;
+    (void)x1;
+    (void)y1;
+}
 int Psyz_GpuGetSpriteAtlasesEnabled(void) { return 0; }
 void Psyz_GpuSetSpriteAtlasesEnabled(int enabled) { (void)enabled; }
 void Psyz_GpuResetSpriteAtlases(void) {}
