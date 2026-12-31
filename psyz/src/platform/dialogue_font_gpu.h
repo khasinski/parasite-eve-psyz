@@ -53,8 +53,8 @@ int Psyz_GpuHasFontContext(unsigned context) {
 static int LoadNativeFont(unsigned context, const unsigned char* rgba,
                           unsigned width, unsigned height) {
     const unsigned bytes = width * height * 4u;
-    if (!rgba || !device || UseSoftwareBackend() || native_fonts[context].quarantine_texture ||
-        !RetireGpu())
+    if (!rgba || !device || UseSoftwareBackend() ||
+        native_fonts[context].quarantine_texture || !RetireGpu())
         return 0;
     SDL_GPUTextureCreateInfo ti = {
         .type = SDL_GPU_TEXTURETYPE_2D,
@@ -92,7 +92,8 @@ static int LoadNativeFont(unsigned context, const unsigned char* rgba,
     SDL_GPUTextureTransferInfo src = {.transfer_buffer = transfer,
                                       .pixels_per_row = width,
                                       .rows_per_layer = height};
-    SDL_GPUTextureRegion dst = {.texture = texture, .w = width, .h = height, .d = 1};
+    SDL_GPUTextureRegion dst = {
+        .texture = texture, .w = width, .h = height, .d = 1};
     SDL_UploadToGPUTexture(copy, &src, &dst, false);
     SDL_EndGPUCopyPass(copy);
     if (!SubmitCmdAndWait()) {
