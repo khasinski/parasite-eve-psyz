@@ -24,7 +24,7 @@ void Psyz_GpuSetFontContextEnabled(unsigned context, int on) {
 }
 static void DialogueFontDestroy(void) {
     DialogueFontWatchReset();
-    for (unsigned context = 0; context < 2; context++) {
+    for (unsigned context = 0; context < 3; context++) {
         native_fonts[context].valid = 0;
         if (native_fonts[context].texture)
             SDL_ReleaseGPUTexture(device, native_fonts[context].texture);
@@ -50,18 +50,18 @@ int Psyz_GpuHasFontContext(unsigned context) {
            native_fonts[context].texture && native_fonts[context].sampler &&
            !native_fonts[context].quarantine_texture;
 }
-int Psyz_GpuLoadFontContext(
-    unsigned context, const unsigned char* rgba, unsigned bytes) {
-    if (context >= 2 || !rgba || bytes != 416u * 520u * 4u || !device ||
-        UseSoftwareBackend() || native_fonts[context].quarantine_texture ||
-        !RetireGpu())
+static int LoadNativeFont(unsigned context, const unsigned char* rgba,
+                          unsigned width, unsigned height) {
+    const unsigned bytes = width * height * 4u;
+    if (!rgba || !device || UseSoftwareBackend() ||
+        native_fonts[context].quarantine_texture || !RetireGpu())
         return 0;
     SDL_GPUTextureCreateInfo ti = {
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
         .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        .width = 416,
-        .height = 520,
+        .width = width,
+        .height = height,
         .layer_count_or_depth = 1,
         .num_levels = 1};
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &ti);
@@ -90,9 +90,10 @@ int Psyz_GpuLoadFontContext(
         return 0;
     }
     SDL_GPUTextureTransferInfo src = {.transfer_buffer = transfer,
-                                      .pixels_per_row = 416,
-                                      .rows_per_layer = 520};
-    SDL_GPUTextureRegion dst = {.texture = texture, .w = 416, .h = 520, .d = 1};
+                                      .pixels_per_row = width,
+                                      .rows_per_layer = height};
+    SDL_GPUTextureRegion dst = {
+        .texture = texture, .w = width, .h = height, .d = 1};
     SDL_UploadToGPUTexture(copy, &src, &dst, false);
     SDL_EndGPUCopyPass(copy);
     if (!SubmitCmdAndWait()) {
@@ -128,6 +129,37 @@ int Psyz_GpuLoadFontContext(
     native_fonts[context].texture = texture;
     native_fonts[context].valid = 1;
     return 1;
+}
+int Psyz_GpuLoadFontContext(
+    unsigned context, const unsigned char* rgba, unsigned bytes) {
+    return context < 2 && bytes == 416u * 520u * 4u &&
+           LoadNativeFont(context, rgba, 416, 520);
+}
+int Psyz_GpuLoadUiSheet(const void* rgba, int width, int height) {
+    ui_next = false;
+    if (!rgba) {
+        native_fonts[UI_SHEET].valid = 0;
+        return 1;
+    }
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096)
+        return -1;
+    if (!LoadNativeFont(UI_SHEET, (const unsigned char*)rgba, (unsigned)width,
+                        (unsigned)height))
+        return 0;
+    ui_sheet_size[0] = (float)width;
+    ui_sheet_size[1] = (float)height;
+    return 1;
+}
+int Psyz_GpuHasUiSheet(void) {
+    return native_fonts[UI_SHEET].valid && device && !gpu_failed &&
+           !UseSoftwareBackend() && scaled_vram_render && internal_res > 1;
+}
+void Psyz_GpuSelectUiSheet(float x0, float y0, float x1, float y1) {
+    ui_next = native_fonts[UI_SHEET].valid != 0;
+    ui_next_rect[0] = x0;
+    ui_next_rect[1] = y0;
+    ui_next_rect[2] = x1;
+    ui_next_rect[3] = y1;
 }
 void Psyz_GpuSelectFontGlyph(
     unsigned context, unsigned code, unsigned crop, unsigned width) {

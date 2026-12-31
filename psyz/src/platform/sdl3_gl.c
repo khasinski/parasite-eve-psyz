@@ -46,6 +46,18 @@ int Psyz_GpuSetPageHd(
     (void)pitch;
     return 0;
 }
+int Psyz_GpuLoadUiSheet(const void* rgba, int width, int height) {
+    (void)width;
+    (void)height;
+    return !rgba;
+}
+int Psyz_GpuHasUiSheet(void) { return 0; }
+void Psyz_GpuSelectUiSheet(float x0, float y0, float x1, float y1) {
+    (void)x0;
+    (void)y0;
+    (void)x1;
+    (void)y1;
+}
 int Psyz_GpuGetSpriteAtlasesEnabled(void) { return 0; }
 void Psyz_GpuSetSpriteAtlasesEnabled(int enabled) { (void)enabled; }
 void Psyz_GpuResetSpriteAtlases(void) {}
@@ -226,7 +238,8 @@ static const char fragment_shader_body[] = {
     "uvec2 resolveTexel() {\n"
     "    vec2 uv = rawUV - 0.5 * (dFdx(rawUV) + dFdy(rawUV)) + 1.0 / 512.0;\n"
     "    if (polygon != 0u) {\n"
-    "        uv = rawUV;\n"
+    /* scaled: as polygonTexelBias in shaders/psx.frag.glsl */
+    "        uv = rawUV + 1.0 / 256.0;\n"
     "        if (nativeGrid) {\n"
     "            uvec2 d = uvec2(ivec2(gl_FragCoord.xy) - uvOrigin.xy);\n"
     "            uvec2 q = uvec2(uvOrigin.zw) + uvGradient.xz * d.x + "

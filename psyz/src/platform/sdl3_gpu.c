@@ -649,7 +649,12 @@ typedef struct {
     SDL_GPUTransferBuffer* quarantine_transfer;
     int enabled, valid;
 } NativeFontGpu;
-static NativeFontGpu native_fonts[2];
+/* 0 and 1: the two fonts; UI_SHEET: Psyz_GpuLoadUiSheet's picture, drawn the
+ * same way from any rectangle. */
+#define UI_SHEET 2
+static NativeFontGpu native_fonts[3];
+static bool ui_next;
+static float ui_next_rect[4], ui_sheet_size[2];
 static int dialogue_next_glyph = -1, dialogue_next_context = -1;
 static unsigned dialogue_next_crop, dialogue_next_width;
 static int dialogue_font_batch = -1;
@@ -4757,6 +4762,23 @@ int Psyz_CpuMaterialSample2x(
 }
 void Psyz_CpuMaterialEndPrimitive(void) { (void)CpuMaterialTake(); }
 
+/* Whether the next primitive (`code`) shows the rectangle picked on the UI
+ * sheet; the pick is used up either way. */
+static bool UiSheetTake(int code, int max_len) {
+    const bool picked = ui_next;
+    ui_next = false;
+    return picked && Psyz_GpuHasUiSheet() &&
+           ((code == 0x64 && max_len >= 4) || (code == 0x2c && max_len >= 9));
+}
+static void UiSheetApply(Vertex* v) {
+    for (int i = 0; i < 4; ++i) {
+        v[i].hd_uv[0] = ui_next_rect[(i & 1) ? 2 : 0] / ui_sheet_size[0];
+        v[i].hd_uv[1] = ui_next_rect[(i & 2) ? 3 : 1] / ui_sheet_size[1];
+        v[i].hd_uv[2] = 4.0f;
+    }
+    dialogue_font_batch = UI_SHEET;
+}
+
 int Draw_PushPrim(u_long* packets, int max_len) {
     int dialogue_glyph = dialogue_next_glyph,
         font_context = dialogue_next_context;
@@ -4798,6 +4820,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
     interpolation_packet_current = packets;
     int len = max_len;
     int code = (int)(*packets >> 24) & 0xFF;
+    const bool ui = UiSheetTake(code, max_len);
     if (font_context < 0 || font_context > 1 || dialogue_glyph < 0 ||
         dialogue_glyph >= 78 || !native_fonts[font_context].valid ||
         !native_fonts[font_context].enabled ||
@@ -4812,7 +4835,9 @@ int Draw_PushPrim(u_long* packets, int max_len) {
         dialogue_glyph = -1;
     /* Keep contiguous tagged glyphs together. Split before any ordinary
      * primitive so its atlas sampler can never inherit the font sheet. */
-    if ((dialogue_glyph >= 0 ? font_context : -1) != dialogue_font_batch)
+    if ((ui                    ? UI_SHEET
+         : dialogue_glyph >= 0 ? font_context
+                               : -1) != dialogue_font_batch)
         Draw_FlushBuffer();
     bool isPoly = !(code & 0x40);
     bool isLine = (code & 0x40) && !(code & 0x20);
@@ -5112,6 +5137,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     dialogue_font_batch = font_context;
                 }
             }
+            if (ui)
+                UiSheetApply(vertex_cur);
             if (nVertices == 4) {
                 Vertex second[3] = {vertex_cur[1], vertex_cur[3],
                                     vertex_cur[2]};
@@ -5391,6 +5418,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
             dialogue_font_batch = font_context;
         } else
             dialogue_glyph = -1;
+        if (ui)
+            UiSheetApply(vertex_cur);
         SET_TC_ALL(vertex_cur, tpage, clut);
         Draw_EnqueueBuffer(4, 6);
     }
