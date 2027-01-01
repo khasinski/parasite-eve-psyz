@@ -843,6 +843,11 @@ ZTEST_SETUP(libcd_playback) {
         SDL_GetEnvironment(), "PSYZ_AUDIO_CLOCK", "video", true);
     zassert_s32_eq(0, Psyz_AudioInit());
     Psyz_AudioPause();
+#elif defined(__PSP__)
+    /* Same here. CdlSetmode starts audio when it is off, and starting it
+     * clears the pause, so start it before pausing. */
+    zassert_s32_eq(0, Psyz_AudioInit());
+    Psyz_AudioPause();
 #endif
     reset_state("psyz_libcdplayback_test_");
     ret = make_dir(dir);
