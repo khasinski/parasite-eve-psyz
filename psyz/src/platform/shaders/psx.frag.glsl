@@ -144,14 +144,14 @@ ivec2 referencePixel(vec2 texel) {
 
 // The material under a pixel, kept inside the texel that owns its coverage:
 // the neighbour may be another layer's cutout, painted with unrelated art.
-// Bilinear filtering at 8x/16x internal resolution samples between HD texels
-// inside this native texel's 4x4 block; clamp the coordinate to the block's
-// outer texel centres so neither edge blends the neighbouring native texel.
 vec2 materialUV(vec2 texel) {
     vec2 size = vec2(textureSize(texHD, 0));
     vec2 pixel = hdUV.xy * size;
-    if (polygon != 0u) return hdUV.xy;
-    return clamp(pixel, texel + 0.5, texel + 3.5) / size;
+    // A centre on the boundary itself (6x widescreen) counts as outside.
+    bvec2 inside = bvec2(pixel.x > texel.x + 0.02 && pixel.x < texel.x + 3.98,
+                         pixel.y > texel.y + 0.02 && pixel.y < texel.y + 3.98);
+    if (polygon != 0u || all(inside)) return hdUV.xy;
+    return mix(clamp(pixel, texel + 0.5, texel + 3.5), pixel, inside) / size;
 }
 
 layout(location = 0) out vec4 FragColor;
@@ -252,12 +252,14 @@ void main() {
     // Mode7 is an explicit, static-only authored silhouette paired with a
     // coherent underlay. Its alpha can cross the native staircase. Mode6
     // and all unmarked packs retain the strict native-transparent guard.
-    // Full-coverage HD texture page: the material is already authored for
-    // the current CLUT row (page windows select it), and its own alpha owns
-    // the glyph silhouette. This lets a redesigned HUD atlas draw clean
-    // antialiased glyphs past the native 4bpp pixel mask.
+    // Full-coverage HD texture page (opt-in mode 8): the material is already
+    // authored for the current CLUT row (page windows select it), and its own
+    // alpha owns the glyph silhouette. This lets a redesigned HUD atlas draw
+    // clean antialiased glyphs past the native 4bpp pixel mask. Semi-trans
+    // primitives fall back to the native path below so PS1 ABR still applies.
+    bool isSemiTrans = vertexColor.a < 0.75;
     if (passMode.y>1u && passMode.x==0u && hdUV.z>7.5 && hdUV.z<8.5 &&
-        textureMode!=0u) {
+        textureMode!=0u && !isSemiTrans) {
         vec4 material=texture(texHD,hdUV.xy);
         if (material.a<=0.0) discard;
         vec3 tint=min(floor(vertexColor.rgb*127.5+0.5),vec3(255.0))/128.0;
@@ -305,8 +307,6 @@ void main() {
         FragColor = vec4(0,0,0,textureMode == 0u ? 0.0 : texColor.a);
         return;
     }
-    // check for setSemiTrans(p, 1)
-    bool isSemiTrans = vertexColor.a < 0.75;
     // when a color has the 0x8000 bit left then it has the semitrans flag on
     bool colorSemiTrans = texColor.a > 0;
     // PS1-accurate texture-color modulation: (tex5 * col8) >> 7, clamp to 31

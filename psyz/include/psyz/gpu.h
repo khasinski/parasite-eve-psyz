@@ -114,8 +114,15 @@ void Psyz_GpuSelectSpriteAtlasTile(uint64_t key, unsigned int cell,
  * full), -1 for a bad size. */
 /* Per-palette windows of the HD page picture: count entries of x, y, size (pixels). NULL: none. */
 int Psyz_GpuSetPageHdWindows(const unsigned short *xys, int count);
+/* Full-coverage mode: the material's own alpha is its coverage, which may
+ * extend outside the native pixel silhouette. The default keeps mode 1
+ * reference matching and forces the material plane opaque. */
+#define PSYZ_PAGE_HD_FULL_COVERAGE 1u
 int Psyz_GpuSetPageHd(unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1,
                       const void *rgba, const void *ref, int width, int height, int pitch);
+int Psyz_GpuSetPageHdEx(unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1,
+                        const void *rgba, const void *ref, int width, int height, int pitch,
+                        unsigned int flags);
 
 /**
  * @brief A picture for 2D elements (menu letters, icons) at any resolution

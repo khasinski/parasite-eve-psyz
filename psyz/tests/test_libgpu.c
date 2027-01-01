@@ -1797,6 +1797,249 @@ ZTEST(gpu, hd_page_polygon_matches_reference_without_changing_native_vram) {
 #endif
 }
 
+
+ZTEST(gpu, hd_page_full_coverage_is_opt_in_and_preserves_alpha) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
+    DISPENV disp;
+    DRAWENV draw;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    SDL_Surface* material =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* reference =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, material);
+    zassert_ptr_ne(NULL, reference);
+    SDL_SetSurfaceBlendMode(material, SDL_BLENDMODE_NONE);
+    SDL_FillSurfaceRect(material, NULL,
+                        SDL_MapSurfaceRGBA(material, 230, 20, 20, 255));
+    SDL_FillSurfaceRect(reference, NULL,
+                        SDL_MapSurfaceRGBA(reference, 0, 0, 0, 0));
+    u_short pixels[256];
+    memset(pixels, 0, sizeof(pixels));
+    RECT source = {512, 0, 16, 16};
+    LoadImage(&source, (u_long*)pixels);
+    u_short page = GetTPage(2, 0, 512, 0);
+    POLY_FT4 polygon = {0};
+    SetPolyF4Img(&polygon, 16, 16, 16, 16, 0, 0, page, 0, 0);
+    setRGB0(&polygon, 128, 128, 128);
+    TILE bg = {0};
+    setTile(&bg);
+    setXY0(&bg, 0, 0);
+    setWH(&bg, 64, 64);
+    setRGB0(&bg, 0, 0, 255);
+    int w, h;
+    u8* frame;
+
+    /* Default page mode keeps the strict reference guard: transparent native
+     * texels do not display the opaque material. */
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHd(page, 0, 0, material->pixels, reference->pixels,
+                             1024, 1024, material->pitch));
+    DrawPrim(&bg);
+    DrawPrim(&polygon);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    const u8* pixel = frame + (48 * w + 48) * 3;
+    zassert_s32_eq(1, pixel[2] > 200 && pixel[0] < 64);
+    free(frame);
+
+    /* Opting into full coverage lets the material's own alpha draw outside
+     * the transparent native silhouette. */
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHdEx(page, 0, 0, material->pixels,
+                               reference->pixels, 1024, 1024, material->pitch,
+                               PSYZ_PAGE_HD_FULL_COVERAGE));
+    DrawPrim(&bg);
+    DrawPrim(&polygon);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    pixel = frame + (48 * w + 48) * 3;
+    zassert_s32_eq(1, pixel[0] > 200 && pixel[1] < 64 && pixel[2] < 64);
+    free(frame);
+
+    /* Default pages force material alpha opaque; full coverage keeps the
+     * authored alpha so the background shows through. */
+    SDL_FillSurfaceRect(material, NULL,
+                        SDL_MapSurfaceRGBA(material, 128, 0, 0, 128));
+    SDL_FillSurfaceRect(reference, NULL,
+                        SDL_MapSurfaceRGBA(reference, 0, 255, 0, 255));
+    for (int i = 0; i < 256; ++i)
+        pixels[i] = 0x03e0;
+    LoadImage(&source, (u_long*)pixels);
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHd(page, 0, 0, material->pixels, reference->pixels,
+                             1024, 1024, material->pitch));
+    DrawPrim(&bg);
+    DrawPrim(&polygon);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    pixel = frame + (48 * w + 48) * 3;
+    zassert_s32_eq(1, pixel[0] > 80 && pixel[2] < 32);
+    free(frame);
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHdEx(page, 0, 0, material->pixels,
+                               reference->pixels, 1024, 1024, material->pitch,
+                               PSYZ_PAGE_HD_FULL_COVERAGE));
+    DrawPrim(&bg);
+    DrawPrim(&polygon);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    pixel = frame + (48 * w + 48) * 3;
+    zassert_s32_eq(1, pixel[0] > 80 && pixel[2] > 80);
+    free(frame);
+
+    /* Semi-transparent primitives fall back to the native path so PS1 ABR
+     * still blends the native texel (green) over the blue background. */
+    SDL_FillSurfaceRect(material, NULL,
+                        SDL_MapSurfaceRGBA(material, 230, 20, 20, 255));
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHdEx(page, 0, 0, material->pixels,
+                               reference->pixels, 1024, 1024, material->pitch,
+                               PSYZ_PAGE_HD_FULL_COVERAGE));
+    for (int i = 0; i < 256; ++i)
+        pixels[i] = 0x83e0;
+    LoadImage(&source, (u_long*)pixels);
+    POLY_FT4 semi = polygon;
+    setSemiTrans(&semi, 1);
+    DrawPrim(&bg);
+    DrawPrim(&semi);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    pixel = frame + (48 * w + 48) * 3;
+    zassert_s32_eq(1, pixel[0] < 64 && pixel[1] > 64 && pixel[2] > 64);
+    free(frame);
+
+    Psyz_GpuSetPageHd(0, 0, 0, NULL, NULL, 0, 0, 0);
+    SDL_DestroySurface(reference);
+    SDL_DestroySurface(material);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires SDL GPU");
+#endif
+}
+
+ZTEST(gpu, hd_page_full_coverage_sprite_windows_and_native_vram) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
+    DISPENV disp;
+    DRAWENV draw;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    SDL_Surface* material =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* reference =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, material);
+    zassert_ptr_ne(NULL, reference);
+    SDL_SetSurfaceBlendMode(material, SDL_BLENDMODE_NONE);
+    SDL_FillSurfaceRect(material, NULL,
+                        SDL_MapSurfaceRGBA(material, 230, 20, 20, 255));
+    SDL_Rect yellow = {512, 256, 256, 256};
+    SDL_FillSurfaceRect(material, &yellow,
+                        SDL_MapSurfaceRGBA(material, 230, 230, 20, 255));
+    SDL_Rect green = {928, 0, 96, 1024};
+    SDL_FillSurfaceRect(material, &green,
+                        SDL_MapSurfaceRGBA(material, 20, 230, 20, 255));
+    SDL_FillSurfaceRect(reference, NULL,
+                        SDL_MapSurfaceRGBA(reference, 0, 0, 0, 0));
+    u_short pixels[256];
+    for (int i = 0; i < 256; ++i)
+        pixels[i] = 0x03e0;
+    RECT source = {512, 0, 16, 16};
+    LoadImage(&source, (u_long*)pixels);
+    u_short page = GetTPage(2, 0, 512, 0);
+    POLY_FT4 polygon = {0};
+    SetPolyF4Img(&polygon, 80, 16, 16, 16, 0, 0, page, 0, 0);
+    setRGB0(&polygon, 128, 128, 128);
+    int w, h;
+    u8* frame;
+
+    /* Baseline native rendering without page HD. */
+    DrawPrim(&polygon);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    free(frame);
+    RECT target = {80, 16, 16, 16};
+    u_short native_before[256];
+    StoreImage(&target, (u_long*)native_before);
+    DrawSync(0);
+
+    /* The 66th window (index 65) must still be honoured. */
+    unsigned short mapping[66][3] = {{0}};
+    mapping[0][0] = 0;
+    mapping[0][1] = 0;
+    mapping[0][2] = 1024;
+    mapping[65][0] = 512;
+    mapping[65][1] = 256;
+    mapping[65][2] = 256;
+    zassert_s32_eq(1, Psyz_GpuSetPageHdEx(
+                          page, 0, 4, material->pixels, reference->pixels,
+                          1024, 1024, material->pitch,
+                          PSYZ_PAGE_HD_FULL_COVERAGE));
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHdWindows(&mapping[0][0], 66));
+    SetPolyF4Img(&polygon, 80, 16, 16, 16, 0, 0, page, GetClut(16, 4), 0);
+    setRGB0(&polygon, 128, 128, 128);
+    DrawPrim(&polygon);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    const u8* pixel = frame + (48 * w + 176) * 3;
+    zassert_s32_eq(1, pixel[0] > 200 && pixel[1] > 200 && pixel[2] < 64);
+    free(frame);
+    u_short native_after[256];
+    StoreImage(&target, (u_long*)native_after);
+    DrawSync(0);
+    zassert_s32_eq(0, memcmp(native_before, native_after, sizeof(native_before)));
+
+    /* A 24-pixel sprite ending at u = 256 must reach the strip's right edge
+     * instead of wrapping to u = 0. */
+    DR_TPAGE page_cmd;
+    SetDrawTPage(&page_cmd, 0, 0, page);
+    SPRT sprite = {0};
+    setSprt(&sprite);
+    setRGB0(&sprite, 128, 128, 128);
+    setXY0(&sprite, 16, 16);
+    setUV0(&sprite, 232, 0);
+    setWH(&sprite, 24, 24);
+    DrawPrim(&page_cmd);
+    DrawPrim(&sprite);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    pixel = frame + (40 * w + 76) * 3;
+    zassert_s32_eq(1, pixel[1] > 200 && pixel[0] < 64 && pixel[2] < 64);
+    free(frame);
+
+    u_short source_after[256];
+    StoreImage(&source, (u_long*)source_after);
+    DrawSync(0);
+    zassert_s32_eq(0, memcmp(pixels, source_after, sizeof(pixels)));
+    Psyz_GpuSetPageHd(0, 0, 0, NULL, NULL, 0, 0, 0);
+    SDL_DestroySurface(reference);
+    SDL_DestroySurface(material);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires SDL GPU");
+#endif
+}
+
 ZTEST(
     gpu, queued_hd_sprite_preserves_native_vram_coverage_and_palette_fallback) {
 #ifdef PSYZ_TEST_SDL_GPU

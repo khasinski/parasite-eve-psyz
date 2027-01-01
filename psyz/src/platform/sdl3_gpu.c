@@ -622,7 +622,7 @@ static int next_sprite_tile_u = -1,
     29u /* 31x31 cells: room for a 2048x2048 picture (was 44: 16x16, 1024) */
 #define PAGE_HD_COL0 209u
 static struct {
-    bool active, reserved;
+    bool active, reserved, full_coverage;
     unsigned tpage, clut_y0, clut_y1, size;
 } page_hd;
 /* Optional windows: palette k of the page (16 per CLUT row from clut_y0) shows
@@ -1155,11 +1155,15 @@ static unsigned SpriteAtlasRows(void);
 static bool BankHdLeavesPageCorner(void);
 static void BankHdChanged(int bank, int x, int y, int w, int h);
 
-int Psyz_GpuSetPageHd(
+int Psyz_GpuSetPageHdEx(
     unsigned tpage, unsigned clut_y0, unsigned clut_y1, const void* rgba,
-    const void* ref, int width, int height, int pitch) {
+    const void* ref, int width, int height, int pitch, unsigned int flags) {
+    if (flags & ~PSYZ_PAGE_HD_FULL_COVERAGE)
+        return -1;
+    const bool full_coverage = (flags & PSYZ_PAGE_HD_FULL_COVERAGE) != 0;
     if (!rgba) {
         page_hd.active = false;
+        page_hd.full_coverage = false;
         return 1;
     }
     if (UseSoftwareBackend() || gpu_failed || !device)
@@ -1203,10 +1207,10 @@ int Psyz_GpuSetPageHd(
             for (unsigned x = 0; x < side; ++x) {
                 int sx = (int)x - 2;
                 sx = sx < 0 ? 0 : sx > last ? last : sx;
-                /* Keep the material plane's authored coverage alpha so the
-                 * full-coverage page mode (hdUV.z=8) can draw clean glyph
-                 * edges outside the native pixel silhouette. */
-                if (plane == 0) {
+                /* Full-coverage pages keep the material plane's authored
+                 * alpha; the default page keeps it opaque so mode 1 only
+                 * refines pixels inside the native texel coverage. */
+                if (plane == 0 && full_coverage) {
                     memcpy(dst + x * 4u, src + (size_t)sx * 4u, 4);
                 } else {
                     memcpy(dst + x * 4u, src + (size_t)sx * 4u, 3);
@@ -1244,10 +1248,18 @@ int Psyz_GpuSetPageHd(
     page_hd.clut_y0 = clut_y0;
     page_hd.clut_y1 = clut_y1;
     page_hd.size = (unsigned)width;
+    page_hd.full_coverage = full_coverage;
     INFOF("HD page %u (VRAM %u,%u) for CLUT rows %u-%u", page_hd.tpage,
           (page_hd.tpage & 15u) * 64u, ((page_hd.tpage >> 4) & 1u) * 256u,
           clut_y0, clut_y1);
     return 1;
+}
+
+int Psyz_GpuSetPageHd(
+    unsigned tpage, unsigned clut_y0, unsigned clut_y1, const void* rgba,
+    const void* ref, int width, int height, int pitch) {
+    return Psyz_GpuSetPageHdEx(tpage, clut_y0, clut_y1, rgba, ref, width,
+                               height, pitch, 0);
 }
 
 int Psyz_GpuSetPageHdWindows(const unsigned short* xys, int count) {
@@ -3935,6 +3947,7 @@ static void QuitPlatform(void) {
         sprite_atlas_cells = 0;
         page_hd.active = false;
         page_hd.reserved = false;
+        page_hd.full_coverage = false;
         page_hd_wins = 0;
         BankHdQuit();
         sprite_atlas_count = 0;
@@ -5115,10 +5128,10 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                         (top + oy +
                          ((float)(vertex_cur[i].v & 255u) + 0.5f) * k) /
                         (float)HD_ATLAS_HEIGHT;
-                    /* Full-coverage page mode: sample the authored HD
-                     * material directly with its own alpha instead of
-                     * matching the native pixel silhouette. */
-                    vertex_cur[i].hd_uv[2] = 8.0f;
+                    /* Full-coverage pages opt into mode 8; the default
+                     * page keeps strict mode 1 reference matching. */
+                    vertex_cur[i].hd_uv[2] =
+                        page_hd.full_coverage ? 8.0f : 1.0f;
                 }
             }
             if (isTextured && !(tpage & PSYZ_TPAGE_BANK_MASK))
@@ -5440,7 +5453,8 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                 vertex_cur[i].hd_uv[1] =
                     (top + oy + (float)vertex_cur[i].v * k) /
                     (float)HD_ATLAS_HEIGHT;
-                vertex_cur[i].hd_uv[2] = 8.0f;
+                vertex_cur[i].hd_uv[2] =
+                    page_hd.full_coverage ? 8.0f : 1.0f;
             }
         }
         for (int i = 0; i < 4; ++i) {

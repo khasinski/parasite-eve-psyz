@@ -33,9 +33,10 @@ int Psyz_GpuSetPageHdWindows(const unsigned short* xys, int count) {
     (void)count;
     return 0;
 }
-int Psyz_GpuSetPageHd(
+int Psyz_GpuSetPageHdEx(
     unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1,
-    const void* rgba, const void* ref, int width, int height, int pitch) {
+    const void* rgba, const void* ref, int width, int height, int pitch,
+    unsigned int flags) {
     (void)tpage;
     (void)clut_y0;
     (void)clut_y1;
@@ -44,7 +45,14 @@ int Psyz_GpuSetPageHd(
     (void)width;
     (void)height;
     (void)pitch;
+    (void)flags;
     return 0;
+}
+int Psyz_GpuSetPageHd(
+    unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1,
+    const void* rgba, const void* ref, int width, int height, int pitch) {
+    return Psyz_GpuSetPageHdEx(tpage, clut_y0, clut_y1, rgba, ref, width,
+                               height, pitch, 0);
 }
 int Psyz_GpuLoadUiSheet(const void* rgba, int width, int height) {
     (void)width;
