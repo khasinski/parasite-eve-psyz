@@ -1338,6 +1338,9 @@ static void check_xa_refill_after_movie_read(int sectors) {
         build_xa_sector((unsigned char*)raw + i * SECTOR_SIZE, i);
     mount_bin_cue_pair(raw, sectors * SECTOR_SIZE / 2, "MODE2/2352");
     CdReset(1);
+    /* Only this test may pull the stream: on PSP the audio thread would take
+     * most of a two-sector stream first. */
+    Psyz_AudioPause();
     u_char mode = CdlModeRT | CdlModeSF, filter[2] = {1, 0};
     CdlLOC loc;
     CdControlB(CdlSetmode, &mode, NULL);
