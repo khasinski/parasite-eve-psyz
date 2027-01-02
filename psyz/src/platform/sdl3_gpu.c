@@ -5100,13 +5100,16 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     vertex_cur[i].hd_uv[2] = 1.0f;
                 }
             } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
+                       cur_twin == TWIN_PACK(0xFF, 0xFF, 0x00, 0x00) &&
                        !(tpage & PSYZ_TPAGE_BANK_MASK) &&
                        (tpage & 31u) == page_hd.tpage &&
                        (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
                        (unsigned)(clut >> 6) <= page_hd.clut_y1) {
                 /* A polygon from the HD page: each corner samples the picture
                  * where its texel sits (mode 1, as HD sprite tiles: the picture
-                 * where the texel matches its reference). */
+                 * where the texel matches its reference). Texture-window draws
+                 * (e.g. Draw_AllocColorGradient's tiled swatch) keep the native
+                 * path so per-texel window wrapping stays intact. */
                 float left = (float)(PAGE_HD_COL0 * 68u + 2u),
                       top = (float)(PAGE_HD_ROW0 * 68u + 2u);
                 for (int i = 0; i < nVertices; ++i) {
@@ -5423,12 +5426,15 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                         : (sprite_atlases_enabled ? coverage : 0);
             }
         } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
+                   cur_twin == TWIN_PACK(0xFF, 0xFF, 0x00, 0x00) &&
                    !(tpage & PSYZ_TPAGE_BANK_MASK) &&
                    (tpage & 31u) == page_hd.tpage &&
                    (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
                    (unsigned)(clut >> 6) <= page_hd.clut_y1) {
             /* A HUD/UI sprite drawn from an HD page: sample the same page
-             * picture using the sprite corner UVs (as the polygon path does). */
+             * picture using the sprite corner UVs (as the polygon path does).
+             * Texture-window draws (Draw_AllocColorGradient's tiled swatch)
+             * stay on the native path to preserve per-texel wrapping. */
             float left = (float)(PAGE_HD_COL0 * 68u + 2u),
                   top = (float)(PAGE_HD_ROW0 * 68u + 2u);
             for (int i = 0; i < 4; ++i) {
