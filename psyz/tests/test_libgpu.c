@@ -2040,6 +2040,80 @@ ZTEST(gpu, hd_page_full_coverage_sprite_windows_and_native_vram) {
 #endif
 }
 
+ZTEST(gpu, hd_page_texture_window_stays_on_native_path) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
+    DISPENV disp;
+    DRAWENV draw;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    SDL_Surface* material =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* reference =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, material);
+    zassert_ptr_ne(NULL, reference);
+    SDL_SetSurfaceBlendMode(material, SDL_BLENDMODE_NONE);
+    SDL_FillSurfaceRect(material, NULL,
+                        SDL_MapSurfaceRGBA(material, 230, 20, 20, 255));
+    SDL_FillSurfaceRect(reference, NULL,
+                        SDL_MapSurfaceRGBA(reference, 0, 0, 0, 0));
+    u_short pixels[256];
+    for (int i = 0; i < 256; ++i)
+        pixels[i] = 0x03e0;
+    RECT source = {512, 0, 16, 16};
+    LoadImage(&source, (u_long*)pixels);
+    u_short page = GetTPage(2, 0, 512, 0);
+    zassert_s32_eq(
+        1, Psyz_GpuSetPageHdEx(page, 0, 0, material->pixels,
+                               reference->pixels, 1024, 1024, material->pitch,
+                               PSYZ_PAGE_HD_FULL_COVERAGE));
+    DR_TPAGE page_cmd;
+    SetDrawTPage(&page_cmd, 0, 0, page);
+    SPRT sprite = {0};
+    setSprt(&sprite);
+    setRGB0(&sprite, 128, 128, 128);
+    setXY0(&sprite, 16, 16);
+    setUV0(&sprite, 0, 0);
+    setWH(&sprite, 16, 16);
+    RECT window = {0, 0, 32, 32};
+    DR_TWIN twin;
+    SetTexWindow(&twin, &window);
+    DrawPrim(&twin);
+    DrawPrim(&page_cmd);
+    DrawPrim(&sprite);
+    int w, h;
+    u8* frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    const u8* pixel = frame + (48 * w + 48) * 3;
+    /* The 32x32 texture window samples the green native texel; ignoring it
+     * would expose the red full-coverage HD material instead. */
+    zassert_s32_eq(1, pixel[1] > 200 && pixel[0] < 64 && pixel[2] < 64);
+    free(frame);
+    RECT reset = {0, 0, 256, 256};
+    SetTexWindow(&twin, &reset);
+    DrawPrim(&twin);
+    u_short source_after[256];
+    StoreImage(&source, (u_long*)source_after);
+    DrawSync(0);
+    zassert_s32_eq(0, memcmp(pixels, source_after, sizeof(pixels)));
+    Psyz_GpuSetPageHd(0, 0, 0, NULL, NULL, 0, 0, 0);
+    SDL_DestroySurface(reference);
+    SDL_DestroySurface(material);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires SDL GPU");
+#endif
+}
+
 ZTEST(
     gpu, queued_hd_sprite_preserves_native_vram_coverage_and_palette_fallback) {
 #ifdef PSYZ_TEST_SDL_GPU
