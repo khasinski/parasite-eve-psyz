@@ -252,6 +252,20 @@ void main() {
     // Mode7 is an explicit, static-only authored silhouette paired with a
     // coherent underlay. Its alpha can cross the native staircase. Mode6
     // and all unmarked packs retain the strict native-transparent guard.
+    // Full-coverage HD texture page (opt-in mode 8): the material is already
+    // authored for the current CLUT row (page windows select it), and its own
+    // alpha owns the glyph silhouette. This lets a redesigned HUD atlas draw
+    // clean antialiased glyphs past the native 4bpp pixel mask. Semi-trans
+    // primitives fall back to the native path below so PS1 ABR still applies.
+    bool isSemiTrans = vertexColor.a < 0.75;
+    if (passMode.y>1u && passMode.x==0u && hdUV.z>7.5 && hdUV.z<8.5 &&
+        textureMode!=0u && !isSemiTrans) {
+        vec4 material=texture(texHD,hdUV.xy);
+        if (material.a<=0.0) discard;
+        vec3 tint=min(floor(vertexColor.rgb*127.5+0.5),vec3(255.0))/128.0;
+        FragColor=vec4(clamp(material.rgb*tint,0.0,1.0),material.a);
+        return;
+    }
     bool staticHdCoverage=hdUV.z>6.5 && hdUV.z<7.5;
     bool staticPaletteMatches=true;
     if (passMode.y>1u && passMode.x==0u && hdUV.z>5.5 && hdUV.z<7.5 &&
@@ -293,8 +307,6 @@ void main() {
         FragColor = vec4(0,0,0,textureMode == 0u ? 0.0 : texColor.a);
         return;
     }
-    // check for setSemiTrans(p, 1)
-    bool isSemiTrans = vertexColor.a < 0.75;
     // when a color has the 0x8000 bit left then it has the semitrans flag on
     bool colorSemiTrans = texColor.a > 0;
     // PS1-accurate texture-color modulation: (tex5 * col8) >> 7, clamp to 31
