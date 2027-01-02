@@ -33,6 +33,10 @@ int Psyz_GpuSetPageHdWindows(const unsigned short* xys, int count) {
     (void)count;
     return 0;
 }
+int Psyz_GpuClearPageHd(unsigned int tpage) {
+    (void)tpage;
+    return 0;
+}
 int Psyz_GpuSetPageHdEx(
     unsigned int tpage, unsigned int clut_y0, unsigned int clut_y1,
     const void* rgba, const void* ref, int width, int height, int pitch,

@@ -27,7 +27,7 @@ static bool bank_hd_reserved, bank_hd_waiting;
 /* Rows of the shared atlas the room and character pictures may use. */
 static unsigned SpriteAtlasRows(void) {
     unsigned rows = HD_ATLAS_ROWS;
-    if (page_hd.reserved)
+    if (page_hd_reserved)
         rows = PAGE_HD_ROW0;
     if ((bank_hd_reserved || bank_hd_waiting) && rows > BANK_HD_ROW0)
         rows = BANK_HD_ROW0;
@@ -36,7 +36,7 @@ static unsigned SpriteAtlasRows(void) {
 
 /* Columns left of the HD page's corner, which reaches into these rows. */
 static unsigned BankHdColumns(void) {
-    return page_hd.reserved ? PAGE_HD_COL0 * 68u / BANK_HD_COLUMN_W
+    return page_hd_reserved ? PAGE_HD_COL0 * 68u / BANK_HD_COLUMN_W
                             : BANK_HD_COLUMNS;
 }
 

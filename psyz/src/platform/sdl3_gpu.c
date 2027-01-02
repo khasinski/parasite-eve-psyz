@@ -615,21 +615,60 @@ static size_t sprite_atlas_bytes;
 static SpriteAtlas* next_sprite_atlas;
 static int next_sprite_tile_u = -1,
            next_sprite_tile_v; /* polygon tile origin, -1: sprites only */
-/* Psyz_GpuSetPageHd: one texture page shown from a 1024x1024 HD picture kept in
- * a reserved 16x16-cell corner of the shared atlas (material rows
- * PAGE_HD_ROW0.., columns PAGE_HD_COL0..). */
-#define PAGE_HD_ROW0                                                           \
-    29u /* 31x31 cells: room for a 2048x2048 picture (was 44: 16x16, 1024) */
+/* Psyz_GpuSetPageHd: up to 8 texture pages shown from HD pictures kept in
+ * reserved regions of the shared atlas.  Regular atlas cells keep rows
+ * 0..PAGE_HD_ROW0-1 once any page is active (PAGE_HD_ROW0 = 28).  A 2048x2048
+ * page lives in the 31x31-cell corner at PAGE_HD_COL0 / PAGE_HD_LARGE_Y0; up
+ * to 13 1024x1024 pages live in 16x16-cell regions in rows 28..43. */
+#define PAGE_HD_ROW0 28u
 #define PAGE_HD_COL0 209u
-static struct {
-    bool active, reserved, full_coverage;
-    unsigned tpage, clut_y0, clut_y1, size;
-} page_hd;
-/* Optional windows: palette k of the page (16 per CLUT row from clut_y0) shows
- * the square x,y,size of the picture, so 8-bit UVs address it at size/256
- * pixels per step. */
-static unsigned short page_hd_win[128][3];
-static unsigned page_hd_wins;
+#define PAGE_HD_MAX 8u
+#define PAGE_HD_SMALL_MAX 13u
+#define PAGE_HD_LARGE_Y0 (29u * 68u)
+#define PAGE_HD_SMALL_Y0 (PAGE_HD_ROW0 * 68u)
+#define PAGE_HD_LARGE_SIDE (31u * 68u)
+#define PAGE_HD_SMALL_SIDE (16u * 68u)
+typedef struct {
+    bool active, full_coverage;
+    unsigned tpage, clut_y0, clut_y1, size, region;
+    /* Optional windows: palette k of the page (16 per CLUT row from clut_y0)
+     * shows the square x,y,size of the picture, so 8-bit UVs address it at
+     * size/256 pixels per step. */
+    unsigned short wins[128][3];
+    unsigned win_count;
+} PageHd;
+static PageHd page_hd[PAGE_HD_MAX];
+static int page_hd_current = -1;
+static bool page_hd_reserved;
+static void PageHdRegion(unsigned region, unsigned* x, unsigned* y,
+                         unsigned* side) {
+    if (region == 0) {
+        *x = PAGE_HD_COL0 * 68u;
+        *y = PAGE_HD_LARGE_Y0;
+        *side = PAGE_HD_LARGE_SIDE;
+    } else {
+        *x = (region - 1u) * PAGE_HD_SMALL_SIDE;
+        *y = PAGE_HD_SMALL_Y0;
+        *side = PAGE_HD_SMALL_SIDE;
+    }
+}
+static bool PageHdRegionUsed(unsigned region, int ignore) {
+    for (unsigned i = 0; i < PAGE_HD_MAX; ++i)
+        if ((int)i != ignore && page_hd[i].active &&
+            page_hd[i].region == region)
+            return true;
+    return false;
+}
+static PageHd* PageHdFind(unsigned tpage, unsigned clut) {
+    const unsigned row = clut >> 6;
+    for (unsigned i = 0; i < PAGE_HD_MAX; ++i) {
+        PageHd* ph = &page_hd[i];
+        if (ph->active && (tpage & 31u) == ph->tpage && row >= ph->clut_y0 &&
+            row <= ph->clut_y1)
+            return ph;
+    }
+    return NULL;
+}
 static SDL_GPUTexture* sprite_atlas_texture;
 static unsigned sprite_atlas_cells;
 #define HD_ATLAS_COLUMNS 240u
@@ -1162,8 +1201,8 @@ int Psyz_GpuSetPageHdEx(
         return -1;
     const bool full_coverage = (flags & PSYZ_PAGE_HD_FULL_COVERAGE) != 0;
     if (!rgba) {
-        page_hd.active = false;
-        page_hd.full_coverage = false;
+        memset(page_hd, 0, sizeof page_hd);
+        page_hd_current = -1;
         return 1;
     }
     if (UseSoftwareBackend() || gpu_failed || !device)
@@ -1171,9 +1210,51 @@ int Psyz_GpuSetPageHdEx(
     if (!ref || (width != 1024 && width != 2048) || height != width ||
         pitch < width * 4)
         return -1;
-    const int last = width - 1;
-    /* the corner must be free of ordinary atlas cells */
-    if (!page_hd.reserved &&
+    const unsigned key = tpage & 31u;
+    int target = -1;
+    for (unsigned i = 0; i < PAGE_HD_MAX; ++i)
+        if (page_hd[i].active && page_hd[i].tpage == key) {
+            target = (int)i;
+            break;
+        }
+    if (target < 0) {
+        for (unsigned i = 0; i < PAGE_HD_MAX; ++i)
+            if (!page_hd[i].active) {
+                target = (int)i;
+                break;
+            }
+        if (target < 0)
+            return 0;
+    }
+    unsigned region = 0;
+    bool have_region = false;
+    if (target >= 0 && page_hd[target].active) {
+        unsigned rx, ry, rs;
+        PageHdRegion(page_hd[target].region, &rx, &ry, &rs);
+        if (rs >= (unsigned)width + 4u) {
+            region = page_hd[target].region;
+            have_region = true;
+        }
+    }
+    if (!have_region) {
+        if (width == 2048) {
+            if (!PageHdRegionUsed(0, target)) {
+                region = 0;
+                have_region = true;
+            }
+        } else {
+            for (unsigned r = 1; r <= PAGE_HD_SMALL_MAX; ++r)
+                if (!PageHdRegionUsed(r, target)) {
+                    region = r;
+                    have_region = true;
+                    break;
+                }
+        }
+    }
+    if (!have_region)
+        return 0;
+    /* the page regions must stay free of ordinary atlas cells and bank HD */
+    if (!page_hd_reserved &&
         (sprite_atlas_cells > HD_ATLAS_COLUMNS * PAGE_HD_ROW0 ||
          !BankHdLeavesPageCorner()))
         return 0;
@@ -1181,8 +1262,7 @@ int Psyz_GpuSetPageHdEx(
     if (!texture)
         return 0;
     Draw_FlushBuffer(); /* draws queued so far keep the old picture */
-    const unsigned side =
-        31u * 68u; /* 2108: the picture at +2,+2 with edge gutters */
+    const unsigned side = (unsigned)width + 4u;
     /* picture in the material half, native colours at the same place in the
      * reference half */
     SDL_GPUTransferBufferCreateInfo upload_info = {
@@ -1197,16 +1277,16 @@ int Psyz_GpuSetPageHdEx(
             SDL_ReleaseGPUTransferBuffer(device, upload);
         return 0;
     }
-    for (unsigned plane = 0; plane < 2; ++plane)
+    for (unsigned plane = 0; plane < 2; ++plane) {
+        const u8* base = (const u8*)(plane ? ref : rgba);
         for (unsigned y = 0; y < side; ++y) {
-            int sy = (int)y - 2;
-            sy = sy < 0 ? 0 : sy > last ? last : sy;
-            const u8* src =
-                (const u8*)(plane ? ref : rgba) + (size_t)sy * (size_t)pitch;
+            const unsigned sy =
+                y < 2u ? 0u : y >= side - 2u ? (unsigned)width - 1u : y - 2u;
+            const u8* src = base + (size_t)sy * (size_t)pitch;
             u8* dst = mapped + ((size_t)plane * side + y) * side * 4u;
             for (unsigned x = 0; x < side; ++x) {
-                int sx = (int)x - 2;
-                sx = sx < 0 ? 0 : sx > last ? last : sx;
+                const unsigned sx =
+                    x < 2u ? 0u : x >= side - 2u ? (unsigned)width - 1u : x - 2u;
                 /* Full-coverage pages keep the material plane's authored
                  * alpha; the default page keeps it opaque so mode 1 only
                  * refines pixels inside the native texel coverage. */
@@ -1218,6 +1298,7 @@ int Psyz_GpuSetPageHdEx(
                 }
             }
         }
+    }
     SDL_UnmapGPUTransferBuffer(device, upload);
     SDL_GPUCommandBuffer* cmd = AcquireCmd();
     SDL_GPUCopyPass* copy = cmd ? SDL_BeginGPUCopyPass(cmd) : NULL;
@@ -1225,6 +1306,8 @@ int Psyz_GpuSetPageHdEx(
         SDL_ReleaseGPUTransferBuffer(device, upload);
         return 0;
     }
+    unsigned rx, ry, rs;
+    PageHdRegion(region, &rx, &ry, &rs);
     for (unsigned plane = 0; plane < 2; ++plane) {
         SDL_GPUTextureTransferInfo from = {
             .transfer_buffer = upload,
@@ -1233,8 +1316,8 @@ int Psyz_GpuSetPageHdEx(
             .rows_per_layer = side};
         SDL_GPUTextureRegion to = {
             .texture = texture,
-            .x = PAGE_HD_COL0 * 68u,
-            .y = PAGE_HD_ROW0 * 68u + plane * HD_ATLAS_HEIGHT / 2u,
+            .x = rx,
+            .y = ry + plane * HD_ATLAS_HEIGHT / 2u,
             .w = side,
             .h = side,
             .d = 1};
@@ -1242,15 +1325,19 @@ int Psyz_GpuSetPageHdEx(
     }
     SDL_EndGPUCopyPass(copy);
     SDL_ReleaseGPUTransferBuffer(device, upload);
-    page_hd.reserved = true;
-    page_hd.active = true;
-    page_hd.tpage = tpage & 31u;
-    page_hd.clut_y0 = clut_y0;
-    page_hd.clut_y1 = clut_y1;
-    page_hd.size = (unsigned)width;
-    page_hd.full_coverage = full_coverage;
-    INFOF("HD page %u (VRAM %u,%u) for CLUT rows %u-%u", page_hd.tpage,
-          (page_hd.tpage & 15u) * 64u, ((page_hd.tpage >> 4) & 1u) * 256u,
+    PageHd* ph = &page_hd[target];
+    memset(ph, 0, sizeof *ph);
+    ph->active = true;
+    ph->tpage = key;
+    ph->clut_y0 = clut_y0;
+    ph->clut_y1 = clut_y1;
+    ph->size = (unsigned)width;
+    ph->full_coverage = full_coverage;
+    ph->region = region;
+    page_hd_reserved = true;
+    page_hd_current = target;
+    INFOF("HD page %u (VRAM %u,%u) for CLUT rows %u-%u", ph->tpage,
+          (ph->tpage & 15u) * 64u, ((ph->tpage >> 4) & 1u) * 256u,
           clut_y0, clut_y1);
     return 1;
 }
@@ -1262,16 +1349,38 @@ int Psyz_GpuSetPageHd(
                                height, pitch, 0);
 }
 
+int Psyz_GpuClearPageHd(unsigned int tpage) {
+    if (UseSoftwareBackend() || gpu_failed || !device)
+        return 0;
+    const unsigned key = tpage & 31u;
+    int removed = 0;
+    for (unsigned i = 0; i < PAGE_HD_MAX; ++i)
+        if (page_hd[i].active && page_hd[i].tpage == key) {
+            memset(&page_hd[i], 0, sizeof page_hd[i]);
+            if (page_hd_current == (int)i)
+                page_hd_current = -1;
+            removed = 1;
+        }
+    return removed;
+}
+
 int Psyz_GpuSetPageHdWindows(const unsigned short* xys, int count) {
+    PageHd* ph = page_hd_current >= 0 && page_hd_current < (int)PAGE_HD_MAX &&
+                         page_hd[page_hd_current].active
+                     ? &page_hd[page_hd_current]
+                     : NULL;
     if (!xys || count <= 0) {
-        page_hd_wins = 0;
+        if (ph)
+            ph->win_count = 0;
         return 1;
     }
     if (count > 128)
         count = 128;
     Draw_FlushBuffer();
-    memcpy(page_hd_win, xys, (size_t)count * 3u * sizeof(unsigned short));
-    page_hd_wins = (unsigned)count;
+    if (ph) {
+        memcpy(ph->wins, xys, (size_t)count * 3u * sizeof(unsigned short));
+        ph->win_count = (unsigned)count;
+    }
     INFOF("HD page windows: %d", count);
     return 1;
 }
@@ -3945,10 +4054,9 @@ static void QuitPlatform(void) {
             SDL_ReleaseGPUTexture(device, sprite_atlas_texture);
         sprite_atlas_texture = NULL;
         sprite_atlas_cells = 0;
-        page_hd.active = false;
-        page_hd.reserved = false;
-        page_hd.full_coverage = false;
-        page_hd_wins = 0;
+        memset(page_hd, 0, sizeof page_hd);
+        page_hd_current = -1;
+        page_hd_reserved = false;
         BankHdQuit();
         sprite_atlas_count = 0;
         sprite_atlas_bytes = 0;
@@ -5099,29 +5207,29 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                         (top + dv * 4.0f) / (float)HD_ATLAS_HEIGHT;
                     vertex_cur[i].hd_uv[2] = 1.0f;
                 }
-            } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
+            } else if (sprite_atlases_enabled && isTextured &&
                        cur_twin == TWIN_PACK(0xFF, 0xFF, 0x00, 0x00) &&
                        !(tpage & PSYZ_TPAGE_BANK_MASK) &&
-                       (tpage & 31u) == page_hd.tpage &&
-                       (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
-                       (unsigned)(clut >> 6) <= page_hd.clut_y1) {
-                /* A polygon from the HD page: each corner samples the picture
+                       PageHdFind(tpage, clut) != NULL) {
+                /* A polygon from an HD page: each corner samples the picture
                  * where its texel sits (mode 1, as HD sprite tiles: the picture
                  * where the texel matches its reference). Texture-window draws
                  * (e.g. Draw_AllocColorGradient's tiled swatch) keep the native
                  * path so per-texel window wrapping stays intact. */
-                float left = (float)(PAGE_HD_COL0 * 68u + 2u),
-                      top = (float)(PAGE_HD_ROW0 * 68u + 2u);
+                PageHd* page = PageHdFind(tpage, clut);
+                unsigned rx, ry, rs;
+                PageHdRegion(page->region, &rx, &ry, &rs);
+                float left = (float)rx + 2.0f, top = (float)ry + 2.0f;
                 for (int i = 0; i < nVertices; ++i) {
-                    float k = (float)page_hd.size / 256.0f, ox = 0.0f,
+                    float k = (float)page->size / 256.0f, ox = 0.0f,
                           oy = 0.0f;
                     unsigned w =
-                        (((unsigned)clut >> 6) - page_hd.clut_y0) * 16u +
+                        (((unsigned)clut >> 6) - page->clut_y0) * 16u +
                         ((unsigned)clut & 15u);
-                    if (w < page_hd_wins) {
-                        ox = page_hd_win[w][0];
-                        oy = page_hd_win[w][1];
-                        k = (float)page_hd_win[w][2] / 256.0f;
+                    if (w < page->win_count) {
+                        ox = page->wins[w][0];
+                        oy = page->wins[w][1];
+                        k = (float)page->wins[w][2] / 256.0f;
                     }
                     vertex_cur[i].hd_uv[0] =
                         (left + ox +
@@ -5134,7 +5242,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     /* Full-coverage pages opt into mode 8; the default
                      * page keeps strict mode 1 reference matching. */
                     vertex_cur[i].hd_uv[2] =
-                        page_hd.full_coverage ? 8.0f : 1.0f;
+                        page->full_coverage ? 8.0f : 1.0f;
                 }
             }
             if (isTextured && !(tpage & PSYZ_TPAGE_BANK_MASK))
@@ -5425,27 +5533,27 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                                : 3)
                         : (sprite_atlases_enabled ? coverage : 0);
             }
-        } else if (page_hd.active && sprite_atlases_enabled && isTextured &&
+        } else if (sprite_atlases_enabled && isTextured &&
                    cur_twin == TWIN_PACK(0xFF, 0xFF, 0x00, 0x00) &&
                    !(tpage & PSYZ_TPAGE_BANK_MASK) &&
-                   (tpage & 31u) == page_hd.tpage &&
-                   (unsigned)(clut >> 6) >= page_hd.clut_y0 &&
-                   (unsigned)(clut >> 6) <= page_hd.clut_y1) {
+                   PageHdFind(tpage, clut) != NULL) {
             /* A HUD/UI sprite drawn from an HD page: sample the same page
              * picture using the sprite corner UVs (as the polygon path does).
              * Texture-window draws (Draw_AllocColorGradient's tiled swatch)
              * stay on the native path to preserve per-texel wrapping. */
-            float left = (float)(PAGE_HD_COL0 * 68u + 2u),
-                  top = (float)(PAGE_HD_ROW0 * 68u + 2u);
+            PageHd* page = PageHdFind(tpage, clut);
+            unsigned rx, ry, rs;
+            PageHdRegion(page->region, &rx, &ry, &rs);
+            float left = (float)rx + 2.0f, top = (float)ry + 2.0f;
             for (int i = 0; i < 4; ++i) {
-                float k = (float)page_hd.size / 256.0f, ox = 0.0f, oy = 0.0f;
+                float k = (float)page->size / 256.0f, ox = 0.0f, oy = 0.0f;
                 unsigned wi =
-                    (((unsigned)clut >> 6) - page_hd.clut_y0) * 16u +
+                    (((unsigned)clut >> 6) - page->clut_y0) * 16u +
                     ((unsigned)clut & 15u);
-                if (wi < page_hd_wins) {
-                    ox = page_hd_win[wi][0];
-                    oy = page_hd_win[wi][1];
-                    k = (float)page_hd_win[wi][2] / 256.0f;
+                if (wi < page->win_count) {
+                    ox = page->wins[wi][0];
+                    oy = page->wins[wi][1];
+                    k = (float)page->wins[wi][2] / 256.0f;
                 }
                 /* Sprites interpolate rawUV across their native texel edges;
                  * the +0.5 used for polygon texel centres shifts the page
@@ -5460,7 +5568,7 @@ int Draw_PushPrim(u_long* packets, int max_len) {
                     (top + oy + (float)vertex_cur[i].v * k) /
                     (float)HD_ATLAS_HEIGHT;
                 vertex_cur[i].hd_uv[2] =
-                    page_hd.full_coverage ? 8.0f : 1.0f;
+                    page->full_coverage ? 8.0f : 1.0f;
             }
         }
         for (int i = 0; i < 4; ++i) {

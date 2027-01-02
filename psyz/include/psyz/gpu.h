@@ -101,19 +101,25 @@ void Psyz_GpuSelectSpriteAtlas(uint64_t key, unsigned int cell);
  * from that sprite samples the matching part of the cell. Sprites ignore it. */
 void Psyz_GpuSelectSpriteAtlasTile(uint64_t key, unsigned int cell,
                                    unsigned int u0, unsigned int v0);
-/* An HD picture for a whole texture page: textured polygons drawn from page
- * `tpage` (GPU texpage bits; the low 5 select the page) with a CLUT whose VRAM
- * row lies in [clut_y0, clut_y1] show `rgba` (1024x1024 or 2048x2048 RGBA,
- * 4x4 or 8x8 pixels per texel of the page's 256x256 texels). `ref` (same size and pitch) holds each
- * texel's native colour; like HD sprite tiles, a pixel shows the picture only
- * where the drawn texel has that colour, else the native texel. Native texels
- * keep transparency, STP and blending; display only, needs the HD sprite
- * atlases enabled and an internal resolution above 1x. Lasts across
- * Psyz_GpuResetSpriteAtlases; one page at a time; rgba NULL turns it off.
- * Returns 1 when set, 0 when unavailable (no GPU backend, atlas storage
- * full), -1 for a bad size. */
-/* Per-palette windows of the HD page picture: count entries of x, y, size (pixels). NULL: none. */
+/* An HD picture for a whole texture page: textured polygons and sprites drawn
+ * from page `tpage` (GPU texpage bits; the low 5 select the page) with a CLUT
+ * whose VRAM row lies in [clut_y0, clut_y1] show `rgba` (1024x1024 or
+ * 2048x2048 RGBA, 4x4 or 8x8 pixels per texel of the page's 256x256 texels).
+ * `ref` (same size and pitch) holds each texel's native colour; like HD sprite
+ * tiles, a pixel shows the picture only where the drawn texel has that colour,
+ * else the native texel. Native texels keep transparency, STP and blending;
+ * display only, needs the HD sprite atlases enabled and an internal resolution
+ * above 1x. Lasts across Psyz_GpuResetSpriteAtlases. Up to 8 pages can be
+ * active at once (at most one 2048x2048 page); setting a page again replaces
+ * it; rgba NULL turns all pages off. Returns 1 when set, 0 when unavailable
+ * (no GPU backend, atlas storage full), -1 for a bad size or flags. */
+/* Per-palette windows of the HD page picture most recently set/replaced:
+ * count entries of x, y, size (pixels). NULL: none. Each page keeps its own
+ * windows. */
 int Psyz_GpuSetPageHdWindows(const unsigned short *xys, int count);
+/* Remove the HD page registered for `tpage`. Returns 1 when a page was
+ * removed, 0 otherwise (no such page or no GPU backend). */
+int Psyz_GpuClearPageHd(unsigned int tpage);
 /* Full-coverage mode: the material's own alpha is its coverage, which may
  * extend outside the native pixel silhouette. The default keeps mode 1
  * reference matching and forces the material plane opaque. */

@@ -2114,6 +2114,107 @@ ZTEST(gpu, hd_page_texture_window_stays_on_native_path) {
 #endif
 }
 
+ZTEST(gpu, hd_page_multiple_pages_are_independent) {
+#ifdef PSYZ_TEST_SDL_GPU
+    const char* backend = getenv("PSYZ_HEADLESS");
+    if (!backend || strcmp(backend, "gpu"))
+        zskip("requires headless GPU");
+    DISPENV disp;
+    DRAWENV draw;
+    SetDefDispEnv(&disp, 0, 0, 320, 224);
+    disp.screen.h = 224;
+    PutDispEnv(&disp);
+    SetDefDrawEnv(&draw, 0, 0, 320, 224);
+    draw.dtd = 0;
+    PutDrawEnv(&draw);
+    Psyz_VideoSetInternalResolution(2);
+    Psyz_GpuSetSpriteAtlasesEnabled(1);
+    SDL_Surface* big =
+        SDL_CreateSurface(2048, 2048, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* big_ref =
+        SDL_CreateSurface(2048, 2048, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* small =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* small_ref =
+        SDL_CreateSurface(1024, 1024, SDL_PIXELFORMAT_RGBA32);
+    zassert_ptr_ne(NULL, big);
+    zassert_ptr_ne(NULL, big_ref);
+    zassert_ptr_ne(NULL, small);
+    zassert_ptr_ne(NULL, small_ref);
+    SDL_SetSurfaceBlendMode(big, SDL_BLENDMODE_NONE);
+    SDL_SetSurfaceBlendMode(small, SDL_BLENDMODE_NONE);
+    SDL_FillSurfaceRect(big, NULL,
+                        SDL_MapSurfaceRGBA(big, 230, 20, 20, 255));
+    SDL_FillSurfaceRect(big_ref, NULL,
+                        SDL_MapSurfaceRGBA(big_ref, 0, 0, 0, 0));
+    SDL_FillSurfaceRect(small, NULL,
+                        SDL_MapSurfaceRGBA(small, 20, 20, 230, 255));
+    SDL_Rect yellow = {512, 0, 512, 512};
+    SDL_FillSurfaceRect(small, &yellow,
+                        SDL_MapSurfaceRGBA(small, 230, 230, 20, 255));
+    SDL_FillSurfaceRect(small_ref, NULL,
+                        SDL_MapSurfaceRGBA(small_ref, 0, 0, 0, 0));
+    u_short pixels[256];
+    for (int i = 0; i < 256; ++i)
+        pixels[i] = 0x03e0;
+    RECT source = {512, 0, 16, 16};
+    LoadImage(&source, (u_long*)pixels);
+    const u_short big_page = GetTPage(2, 0, 512, 0);
+    const u_short small_page = GetTPage(2, 0, 576, 0);
+    zassert_s32_eq(1, Psyz_GpuSetPageHdEx(
+                          big_page, 0, 0, big->pixels, big_ref->pixels, 2048,
+                          2048, big->pitch, PSYZ_PAGE_HD_FULL_COVERAGE));
+    zassert_s32_eq(1, Psyz_GpuSetPageHdEx(
+                          small_page, 0, 0, small->pixels, small_ref->pixels,
+                          1024, 1024, small->pitch,
+                          PSYZ_PAGE_HD_FULL_COVERAGE));
+    /* Windows belong to the page last set (small_page): the 1024 page is
+     * 4x normally, but this mapping samples its yellow 512 square at 2x. */
+    const unsigned short mapping[] = {512, 0, 512};
+    zassert_s32_eq(1, Psyz_GpuSetPageHdWindows(mapping, 1));
+    POLY_FT4 first = {0};
+    SetPolyF4Img(&first, 16, 16, 16, 16, 0, 0, big_page, 0, 0);
+    setRGB0(&first, 128, 128, 128);
+    POLY_FT4 second = {0};
+    SetPolyF4Img(&second, 96, 16, 16, 16, 0, 0, small_page, 0, 0);
+    setRGB0(&second, 128, 128, 128);
+    int w, h;
+    u8* frame;
+    DrawPrim(&first);
+    DrawPrim(&second);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    const u8* a = frame + (48 * w + 48) * 3;
+    const u8* b = frame + (48 * w + 208) * 3;
+    zassert_s32_eq(1, a[0] > 200 && a[1] < 64 && a[2] < 64);
+    zassert_s32_eq(1, b[0] > 200 && b[1] > 200 && b[2] < 64);
+    free(frame);
+    /* Clearing one page leaves the other one HD; the cleared page falls back
+     * to its native VRAM green texel. */
+    zassert_s32_eq(1, Psyz_GpuClearPageHd(big_page));
+    zassert_s32_eq(0, Psyz_GpuClearPageHd(big_page));
+    DrawPrim(&first);
+    DrawPrim(&second);
+    frame = Psyz_VideoAllocRenderedFrame(&w, &h);
+    zassert_ptr_ne(NULL, frame);
+    a = frame + (48 * w + 48) * 3;
+    b = frame + (48 * w + 208) * 3;
+    zassert_s32_eq(1, a[1] > 200 && a[0] < 64 && a[2] < 64);
+    zassert_s32_eq(1, b[0] > 200 && b[1] > 200 && b[2] < 64);
+    free(frame);
+    zassert_s32_eq(1, Psyz_GpuClearPageHd(small_page));
+    zassert_s32_eq(0, Psyz_GpuClearPageHd(small_page));
+    Psyz_GpuSetPageHd(0, 0, 0, NULL, NULL, 0, 0, 0);
+    SDL_DestroySurface(small_ref);
+    SDL_DestroySurface(small);
+    SDL_DestroySurface(big_ref);
+    SDL_DestroySurface(big);
+    Psyz_VideoSetInternalResolution(1);
+#else
+    zskip("requires SDL GPU");
+#endif
+}
+
 ZTEST(
     gpu, queued_hd_sprite_preserves_native_vram_coverage_and_palette_fallback) {
 #ifdef PSYZ_TEST_SDL_GPU
